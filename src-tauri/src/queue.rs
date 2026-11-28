@@ -1,157 +1,247 @@
-use crate::domain::{Job, JobRequest, Problem, Snapshot, Status};
-use crate::engines;
+use crate::domain::{now_ms, Conversion, Job, Output, Problem, Snapshot, Status};
+use crate::{engines, filesystem, storage::Storage};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
 
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
-}
+const PARALLELISM: usize = 2;
+const LIMIT: usize = 200;
 
 #[derive(Default)]
 struct State {
     snapshot: Snapshot,
-    worker_active: bool,
-    next_id: u32,
+    workers: usize,
 }
 
-#[derive(Clone, Default)]
-pub struct Queue(Arc<Mutex<State>>);
+#[derive(Clone)]
+pub struct Queue {
+    state: Arc<Mutex<State>>,
+    pub storage: Arc<Storage>,
+}
 
-type Notify = Arc<dyn Fn(&Snapshot) + Send + Sync>;
+pub type Notify = Arc<dyn Fn(&Snapshot) + Send + Sync>;
 
 impl Queue {
-    pub fn snapshot(&self) -> Snapshot {
-        self.0.lock().unwrap().snapshot.clone()
+    pub fn new(storage: Storage) -> Self {
+        Self {
+            state: Arc::default(),
+            storage: Arc::new(storage),
+        }
     }
 
-    pub fn submit(&self, request: JobRequest, notify: Notify) -> Result<u32, Problem> {
-        let adapter = engines::resolve(&request.operation_id)?;
-        let (id, snapshot, start_worker) = {
-            let mut state = self.0.lock().unwrap();
-            let id = state.next_id.checked_add(1).ok_or(Problem {
-                code: "id_limit",
-                message: "Перезапустите приложение для создания новых задач.",
-            })?;
-            if state.snapshot.jobs.len() >= 100 {
-                let index = state
-                    .snapshot
-                    .jobs
-                    .iter()
-                    .position(|job| matches!(job.status, Status::Succeeded | Status::Failed))
-                    .ok_or(Problem {
-                        code: "queue_full",
-                        message: "Очередь заполнена. Дождитесь завершения задачи.",
-                    })?;
-                state.snapshot.jobs.remove(index);
-            }
-            state.next_id = id;
-            state.snapshot.jobs.push(Job {
-                id,
-                request,
-                engine_id: adapter.operation().engine_id,
+    pub fn snapshot(&self) -> Snapshot {
+        self.state.lock().unwrap().snapshot.clone()
+    }
+
+    pub fn submit(&self, plans: Vec<Conversion>, notify: Notify) -> Result<i64, Problem> {
+        if plans.is_empty() {
+            return Err(Problem::new(
+                "no_inputs",
+                "В пакете нет совместимых файлов.",
+            ));
+        }
+        let operation = &engines::operations()[0];
+        let mut jobs: Vec<_> = plans
+            .into_iter()
+            .map(|plan| Job {
+                id: 0,
+                batch_id: 0,
+                operation_id: operation.id.into(),
+                engine_id: operation.engine_id.into(),
+                name: plan
+                    .source
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into(),
+                conversion: Some(plan),
                 status: Status::Queued,
                 created_at: now_ms(),
                 started_at: None,
                 finished_at: None,
                 error: None,
+                output: None,
+            })
+            .collect();
+        let (batch, workers, snapshot) = {
+            let mut state = self.state.lock().unwrap();
+            let active = state
+                .snapshot
+                .jobs
+                .iter()
+                .filter(|job| job.status.active())
+                .count();
+            if active + jobs.len() > LIMIT {
+                return Err(Problem::new(
+                    "queue_full",
+                    "Очередь заполнена. Дождитесь завершения задач.",
+                ));
+            }
+            let batch = self.storage.insert_batch(&mut jobs)?;
+            let mut remove = (state.snapshot.jobs.len() + jobs.len()).saturating_sub(LIMIT);
+            state.snapshot.jobs.retain(|job| {
+                if remove == 0 || job.status.active() {
+                    return true;
+                }
+                remove -= 1;
+                false
             });
-            state.snapshot.revision += 1;
-            let start_worker = !state.worker_active;
-            state.worker_active = true;
-            (id, state.snapshot.clone(), start_worker)
+            state.snapshot.jobs.append(&mut jobs);
+            let queued = state
+                .snapshot
+                .jobs
+                .iter()
+                .filter(|job| job.status == Status::Queued)
+                .count();
+            let workers = (PARALLELISM - state.workers).min(queued);
+            state.workers += workers;
+            (batch, workers, changed(&mut state))
         };
         notify(&snapshot);
-        if start_worker {
+        for _ in 0..workers {
             let queue = self.clone();
-            tokio::spawn(async move { queue.drain(notify).await });
+            let notify = notify.clone();
+            tokio::task::spawn_blocking(move || queue.drain(&notify));
         }
-        Ok(id)
+        Ok(batch)
     }
 
-    async fn drain(&self, notify: Notify) {
+    pub fn cancel(&self, id: i64, notify: Notify) -> Result<(), Problem> {
+        let snapshot = {
+            let mut state = self.state.lock().unwrap();
+            let job = find(&mut state, id)?;
+            match job.status {
+                Status::Queued => {
+                    complete(job, Status::Cancelled);
+                    self.record_completion(&mut state, id);
+                }
+                Status::Running => job.status = Status::Cancelling,
+                _ => return Ok(()),
+            }
+            changed(&mut state)
+        };
+        notify(&snapshot);
+        Ok(())
+    }
+
+    pub fn result_path(&self, id: i64) -> Result<std::path::PathBuf, Problem> {
+        let output = self
+            .snapshot()
+            .jobs
+            .into_iter()
+            .find(|job| job.id == id)
+            .and_then(|job| job.output);
+        let output = match output {
+            Some(output) => Some(output),
+            None => self
+                .storage
+                .history()?
+                .into_iter()
+                .find(|job| job.id == id)
+                .and_then(|job| job.output),
+        };
+        output
+            .map(|output| output.path)
+            .ok_or_else(|| Problem::new("no_output", "Результат сохранения недоступен."))
+    }
+
+    fn drain(&self, notify: &Notify) {
         loop {
-            let (id, request, snapshot) = {
-                let mut state = self.0.lock().unwrap();
+            let (id, plan, snapshot) = {
+                let mut state = self.state.lock().unwrap();
                 let Some(job) = state
                     .snapshot
                     .jobs
                     .iter_mut()
                     .find(|job| job.status == Status::Queued)
                 else {
-                    state.worker_active = false;
+                    state.workers -= 1;
                     return;
                 };
                 job.status = Status::Running;
                 job.started_at = Some(now_ms());
-                let item = (job.id, job.request.clone());
-                state.snapshot.revision += 1;
-                (item.0, item.1, state.snapshot.clone())
+                let id = job.id;
+                let plan = job.conversion.clone().expect("image job has a plan");
+                (id, plan, changed(&mut state))
             };
             notify(&snapshot);
-            let result = tokio::task::spawn_blocking(move || {
-                engines::resolve(&request.operation_id)?.execute(&request)
+            let prepared = std::panic::catch_unwind(|| {
+                if plan.planned_suffix.is_none() {
+                    return Ok(None);
+                }
+                engines::prepare(&plan, || {
+                    self.state
+                        .lock()
+                        .unwrap()
+                        .snapshot
+                        .jobs
+                        .iter()
+                        .any(|job| job.id == id && job.status == Status::Cancelling)
+                })
             })
-            .await
-            .unwrap_or(Err(Problem {
-                code: "worker_failed",
-                message: "Рабочий поток завершился с ошибкой.",
-            }));
+            .unwrap_or_else(|_| {
+                Err(Problem::new(
+                    "worker_error",
+                    "Обработка изображения прервалась из-за внутренней ошибки.",
+                ))
+            });
             let snapshot = {
-                let mut state = self.0.lock().unwrap();
-                let job = state
-                    .snapshot
-                    .jobs
-                    .iter_mut()
-                    .find(|job| job.id == id)
-                    .expect("running job is retained");
-                job.status = if result.is_ok() {
-                    Status::Succeeded
+                // Cancellation and publication share the same lock so a published result always wins.
+                let mut state = self.state.lock().unwrap();
+                let job = find(&mut state, id).expect("active job is retained");
+                if job.status == Status::Cancelling {
+                    drop(prepared);
+                    complete(job, Status::Cancelled);
                 } else {
-                    Status::Failed
-                };
-                job.finished_at = Some(now_ms());
-                job.error = result.err();
-                state.snapshot.revision += 1;
-                state.snapshot.clone()
+                    let published = prepared.and_then(|stage| match stage {
+                        Some(stage) => filesystem::publish(stage.file, &plan).map(|path| {
+                            path.map(|path| Output {
+                                path,
+                                bytes: stage.bytes,
+                            })
+                        }),
+                        None => Ok(None),
+                    });
+                    match published {
+                        Ok(Some(output)) => {
+                            job.output = Some(output);
+                            complete(job, Status::Succeeded);
+                        }
+                        Ok(None) => complete(job, Status::Skipped),
+                        Err(error) => {
+                            job.error = Some(error);
+                            complete(job, Status::Failed);
+                        }
+                    }
+                }
+                self.record_completion(&mut state, id);
+                changed(&mut state)
             };
             notify(&snapshot);
+        }
+    }
+
+    fn record_completion(&self, state: &mut State, id: i64) {
+        let job = find(state, id).expect("completed job is retained");
+        if let Err(error) = self.storage.finish(job) {
+            state.snapshot.history_error = Some(error);
         }
     }
 }
 
-#[cfg(all(test, debug_assertions))]
-mod tests {
-    use super::*;
-    use std::time::Duration;
-    use tokio::sync::mpsc;
+fn find(state: &mut State, id: i64) -> Result<&mut Job, Problem> {
+    state
+        .snapshot
+        .jobs
+        .iter_mut()
+        .find(|job| job.id == id)
+        .ok_or_else(|| Problem::new("unknown_job", "Задача недоступна в текущей очереди."))
+}
 
-    #[tokio::test]
-    async fn publishes_real_transitions_and_recovers_snapshot() {
-        let queue = Queue::default();
-        let request =
-            serde_json::from_str(include_str!("../../tests/fixtures/diagnostic-request.json"))
-                .unwrap();
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let id = queue
-            .submit(request, Arc::new(move |s| tx.send(s.clone()).unwrap()))
-            .unwrap();
-        for (revision, status) in [
-            (1, Status::Queued),
-            (2, Status::Running),
-            (3, Status::Succeeded),
-        ] {
-            let s = tokio::time::timeout(Duration::from_secs(10), rx.recv())
-                .await
-                .unwrap()
-                .unwrap();
-            assert_eq!(
-                (s.revision, s.jobs[0].id, s.jobs[0].status),
-                (revision, id, status)
-            );
-        }
-        assert!(queue.snapshot().jobs[0].finished_at.is_some());
-    }
+fn complete(job: &mut Job, status: Status) {
+    job.status = status;
+    job.finished_at = Some(now_ms());
+}
+
+fn changed(state: &mut State) -> Snapshot {
+    state.snapshot.revision += 1;
+    state.snapshot.clone()
 }

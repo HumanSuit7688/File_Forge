@@ -147,21 +147,12 @@ h3 {
 section + section {
   margin-top: 34px;
 }
-.card,
-.tool-card {
+.card {
   border: 1px solid var(--line);
   border-radius: 15px;
   overflow: hidden;
   background: var(--card);
 }
-.tool-card {
-  display: flex;
-  gap: 20px;
-  padding: 26px;
-  background: var(--tint);
-  margin-top: 14px;
-}
-.tool-glyph,
 .empty-icon,
 .job-icon {
   display: grid;
@@ -171,27 +162,10 @@ section + section {
   height: 52px;
   flex-shrink: 0;
 }
-.tool-glyph {
-  background: var(--icon);
-  color: var(--accent);
-}
-.tool-card small {
-  color: var(--muted);
-  font-size: 12px;
-}
-.tool-card h3 {
-  font-size: 24px;
-  margin: 3px 0 5px;
-  letter-spacing: -0.7px;
-}
-.tool-card p,
 .empty p,
 .notice p {
   font-size: 14px;
   color: var(--muted);
-}
-.tool-card button {
-  margin-top: 20px;
 }
 .section-head {
   display: flex;
@@ -289,11 +263,147 @@ section + section {
   .rail {
     padding-inline: 10px;
   }
-  .tool-card {
-    gap: 14px;
-    padding: 18px;
-  }
   .rows li {
     flex-wrap: wrap;
+  }
+}
+.workspace {
+  min-width: 0;
+}
+.dropzone {
+  display: grid;
+  justify-items: center;
+  gap: 9px;
+  padding: 28px 20px;
+  text-align: center;
+  border-style: dashed;
+  background: var(--tint);
+}
+.dropzone p,
+.muted,
+.batch-head p,
+.path {
+  font-size: 14px;
+  color: var(--muted);
+}
+.dropzone button {
+  margin-top: 6px;
+}
+.converter {
+  display: grid;
+  gap: 22px;
+}
+.converter .notice {
+  margin: 0;
+}
+.settings-card {
+  display: grid;
+  gap: 14px;
+  padding: 20px;
+}
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.form-grid label,
+.destination label {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  min-width: 0;
+}
+.form-grid select,
+.destination select,
+input[type="color"] {
+  border: 1px solid var(--line);
+  color: var(--text);
+  background: var(--card);
+  border-radius: 8px;
+  padding: 8px;
+  min-height: 40px;
+}
+input[type="range"] {
+  accent-color: var(--accent);
+  width: 100%;
+}
+input[type="color"] {
+  width: 70px;
+  cursor: pointer;
+}
+.destination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+}
+.destination label {
+  flex: 1;
+  min-width: min(100%, 210px);
+}
+.path {
+  overflow-wrap: anywhere;
+}
+.problem {
+  color: #a12428;
+  font-size: 14px;
+}
+:root[data-theme="dark"] .problem {
+  color: #ffaaa8;
+}
+.preview-summary,
+.batch-head {
+  padding: 15px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.preview-note {
+  padding: 8px 20px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.convert-footer,
+.history-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+.history-actions {
+  margin: 0 0 16px;
+}
+.batches {
+  display: grid;
+  gap: 18px;
+}
+.job-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.job-actions {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+  flex-direction: column;
+}
+.icon-button {
+  padding: 7px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.icon-button:hover {
+  background: var(--soft);
+}
+@media (max-width: 700px) {
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+  .job-actions {
+    width: 100%;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-end;
   }
 }

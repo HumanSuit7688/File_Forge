@@ -7,7 +7,7 @@ interface QueueView {
 }
 
 export const useQueue = create<QueueView>((set) => ({
-  snapshot: { revision: -1, jobs: [] },
+  snapshot: { revision: -1, jobs: [], historyError: null },
   receive: (snapshot) =>
     set((state) =>
       snapshot.revision > state.snapshot.revision ? { snapshot } : state,

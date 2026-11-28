@@ -1,90 +1,143 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
-  Activity,
-  ArrowRight,
-  CheckCircle2,
   ChevronRight,
   CircleAlert,
   FileStack,
-  FlaskConical,
+  History,
   Home,
-  Layers3,
   ListOrdered,
-  Loader2,
   Moon,
-  Play,
   Sun,
 } from "lucide-react";
 import { Button } from "./components/ui/button";
-import { Card } from "./components/ui/card";
-import { useWorkspace } from "./lib/use-workspace";
+import { Converter } from "./Converter";
+import { Jobs } from "./Jobs";
+import { ipc } from "./lib/ipc";
+import { useWorkspace, errorText } from "./lib/use-workspace";
 import { useQueue } from "./stores/queue";
-import type { Job, Operation } from "./types";
+import type { Job } from "./types";
 
-const statusText = {
-  queued: "В очереди",
-  running: "Выполняется",
-  succeeded: "Завершено",
-  failed: "Ошибка",
-};
-
-function Jobs({ jobs, operations }: { jobs: Job[]; operations: Operation[] }) {
-  if (!jobs.length)
-    return (
-      <div className="empty">
-        <span className="empty-icon">
-          <Layers3 size={28} />
-        </span>
-        <h3>Очередь пуста</h3>
-        <p>Здесь появятся задачи текущего сеанса.</p>
-      </div>
+function HistoryPage() {
+  const [jobs, setJobs] = useState<Job[]>();
+  const [error, setError] = useState("");
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void ipc.history().then(
+      (rows) => {
+        if (active) setJobs(rows);
+      },
+      (error) => {
+        if (active) setError(errorText(error));
+      },
     );
+    return () => {
+      active = false;
+    };
+  }, []);
+  async function clear() {
+    setBusy(true);
+    setError("");
+    try {
+      await ipc.clearHistory();
+      setJobs(await ipc.history());
+      setConfirm(false);
+    } catch (error) {
+      setError(errorText(error));
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
-    <ol className="rows">
-      {jobs.map((job) => (
-        <li key={job.id}>
-          <span className="job-icon">
-            <Activity size={19} />
-          </span>
-          <div className="job-name">
-            <strong>
-              {operations.find((op) => op.id === job.request.operationId)
-                ?.title ?? job.request.operationId}
-            </strong>
-            <small>
-              № {job.id} · {new Date(job.createdAt).toLocaleTimeString("ru-RU")}
-            </small>
-            {job.error && <p>{job.error.message}</p>}
-          </div>
-          <span className={"status " + job.status}>
-            {job.status === "succeeded" ? (
-              <CheckCircle2 size={15} />
-            ) : job.status === "failed" ? (
-              <CircleAlert size={15} />
-            ) : (
-              <Loader2 size={15} />
-            )}{" "}
-            {statusText[job.status]}
-          </span>
-        </li>
-      ))}
-    </ol>
+    <>
+      {error && (
+        <p role="alert" className="notice">
+          {error}
+        </p>
+      )}
+      {!jobs && !error && <p role="status">Загружаем историю…</p>}
+      {jobs && (
+        <>
+          {jobs.length > 0 && (
+            <div className="history-actions">
+              {confirm ? (
+                <>
+                  <p>
+                    Удалить записи истории? Сохранённые изображения останутся на
+                    диске.
+                  </p>
+                  <Button
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => setConfirm(false)}
+                  >
+                    Назад
+                  </Button>
+                  <Button disabled={busy} onClick={() => void clear()}>
+                    Удалить записи
+                  </Button>
+                </>
+              ) : (
+                <Button variant="outline" onClick={() => setConfirm(true)}>
+                  Очистить историю
+                </Button>
+              )}
+            </div>
+          )}
+          <Jobs jobs={jobs} history />
+        </>
+      )}
+    </>
   );
 }
 
+const pages = [
+  {
+    id: "home",
+    label: "Главная",
+    title: "Конвертация изображений",
+    icon: Home,
+  },
+  { id: "queue", label: "Очередь", title: "Очередь задач", icon: ListOrdered },
+  { id: "history", label: "История", title: "История", icon: History },
+] as const;
+
 export function App() {
-  const [page, setPage] = useState<"home" | "queue">("home");
-  const [dark, setDark] = useState(
+  const [page, setPage] = useState<(typeof pages)[number]["id"]>("home");
+  const [systemDark, setSystemDark] = useState(
     () => matchMedia("(prefers-color-scheme: dark)").matches,
   );
+  const { operations, settings, setSettings, phase, error, reconnect } =
+    useWorkspace();
+  const snapshot = useQueue((s) => s.snapshot);
+  const [themeError, setThemeError] = useState("");
+  const dark =
+    settings.theme === "dark" || (settings.theme !== "light" && systemDark);
+  const current = pages.find((item) => item.id === page) ?? pages[0];
+  const goHome = useCallback(() => setPage("home"), []);
+
+  useEffect(() => {
+    const media = matchMedia("(prefers-color-scheme: dark)");
+    const update = () => setSystemDark(media.matches);
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
   }, [dark]);
-  const { operations, phase, error, submitting, submit, reconnect } =
-    useWorkspace();
-  const snapshot = useQueue((s) => s.snapshot);
-  const jobs = [...snapshot.jobs].reverse();
-  const home = page === "home";
+
+  async function switchTheme() {
+    const theme = dark ? "light" : "dark";
+    setThemeError("");
+    try {
+      if (ipc.available()) await ipc.setTheme(theme);
+      setSettings((previous) => ({ ...previous, theme }));
+    } catch (error) {
+      setThemeError(errorText(error));
+    }
+  }
+
   return (
     <div className="shell">
       <aside className="rail">
@@ -95,37 +148,33 @@ export function App() {
           FileForge
         </div>
         <nav aria-label="Навигация">
-          <button
-            aria-current={home ? "page" : undefined}
-            onClick={() => setPage("home")}
-          >
-            <Home />
-            Главная
-          </button>
-          <button
-            aria-current={!home ? "page" : undefined}
-            onClick={() => setPage("queue")}
-          >
-            <ListOrdered />
-            Очередь
-          </button>
+          {pages.map((item) => (
+            <button
+              key={item.id}
+              aria-current={page === item.id ? "page" : undefined}
+              onClick={() => setPage(item.id)}
+            >
+              <item.icon />
+              {item.label}
+            </button>
+          ))}
         </nav>
         <div className="rail-bottom">
-          <button onClick={() => setDark(!dark)}>
+          <button onClick={() => void switchTheme()}>
             {dark ? <Sun /> : <Moon />}
             {dark ? "Светлая тема" : "Тёмная тема"}
           </button>
-          <small>FileForge · 0.0.1</small>
+          <small>FileForge · 0.1.0</small>
         </div>
       </aside>
       <div className="workspace">
         <header className="topbar">
           <span>FileForge</span>
           <ChevronRight size={14} />
-          {home ? "Главная" : "Очередь"}
+          {current.label}
         </header>
         <main>
-          <h1>{home ? "Рабочая область" : "Очередь задач"}</h1>
+          <h1>{current.title}</h1>
           {phase === "loading" && (
             <p role="status" className="notice">
               Подключение к ядру…
@@ -135,74 +184,44 @@ export function App() {
             <div className="notice" role="alert">
               <CircleAlert size={19} />
               <div>
-                <strong>
-                  {phase === "error" ? "Ядро недоступно" : "Ошибка запуска"}
-                </strong>
+                <strong>Ядро недоступно</strong>
                 <p>{error}</p>
               </div>
-              {phase === "error" && (
-                <Button variant="outline" onClick={reconnect}>
-                  Повторить
-                </Button>
-              )}
+              <Button variant="outline" onClick={reconnect}>
+                Повторить
+              </Button>
             </div>
           )}
-          {home && phase === "ready" && (
-            <section aria-labelledby="operations">
-              <h2 id="operations">Доступные операции</h2>
-              {operations.length === 0 ? (
-                <Card className="empty">
-                  <FileStack />
-                  <h3>Пока нет доступных операций</h3>
-                  <p>В этой сборке файловые инструменты ещё не подключены.</p>
-                </Card>
-              ) : (
-                operations.map((op) => (
-                  <article key={op.id} className="tool-card">
-                    <div className="tool-glyph">
-                      <FlaskConical size={30} strokeWidth={1.5} />
-                    </div>
-                    <div>
-                      <small>Диагностика разработки</small>
-                      <h3>{op.title}</h3>
-                      <p>
-                        Проверяет передачу параметров задачи через ядро Rust.
-                      </p>
-                      <Button
-                        disabled={submitting}
-                        onClick={() => void submit(op.id)}
-                      >
-                        <Play size={15} />
-                        Запустить проверку
-                      </Button>
-                    </div>
-                  </article>
-                ))
-              )}
-            </section>
+          {themeError && (
+            <p role="alert" className="notice">
+              {themeError}
+            </p>
           )}
           {phase === "ready" && (
-            <section aria-labelledby="queue">
-              <div className="section-head">
-                <h2 id="queue">
-                  {home ? "Последние задачи" : "Текущий сеанс"}
-                </h2>
-                {home && (
-                  <button
-                    className="text-button"
-                    onClick={() => setPage("queue")}
-                  >
-                    Вся очередь <ArrowRight size={15} />
-                  </button>
-                )}
-              </div>
-              <Card aria-live="polite">
-                <Jobs
-                  jobs={home ? jobs.slice(0, 3) : jobs}
-                  operations={operations}
-                />
-              </Card>
-            </section>
+            <>
+              {operations[0] && (
+                <div hidden={page !== "home"}>
+                  <Converter
+                    operation={operations[0]}
+                    directory={settings.directory}
+                    updateSettings={setSettings}
+                    onSubmit={() => setPage("queue")}
+                    onDrop={goHome}
+                  />
+                </div>
+              )}
+              {page === "queue" && (
+                <>
+                  {snapshot.historyError && (
+                    <p role="alert" className="notice">
+                      {snapshot.historyError.message}
+                    </p>
+                  )}
+                  <Jobs jobs={[...snapshot.jobs].reverse()} />
+                </>
+              )}
+              {page === "history" && <HistoryPage />}
+            </>
           )}
         </main>
       </div>

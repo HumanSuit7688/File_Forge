@@ -1,27 +1,30 @@
 import { describe, expect, it } from "vitest";
-import fixture from "../../tests/fixtures/diagnostic-request.json";
-import type { Job, JobRequest } from "../types";
+import type { Job, Snapshot } from "../types";
 import { useQueue } from "./queue";
 
 describe("Rust queue contract", () => {
-  it("keeps the freshest full snapshot across initial load and reconnection", () => {
-    const request: JobRequest = fixture;
+  it("ignores snapshots older than the most recent revision", () => {
     const job: Job = {
       id: 1,
-      request,
+      batchId: 1,
+      name: "image.png",
+      operationId: "image.convert",
+      engineId: "rust.image",
+      conversion: null,
       status: "succeeded",
-      engineId: "dev.serde",
       createdAt: 0,
       startedAt: 1,
       finishedAt: 2,
       error: null,
+      output: { path: "D:/images/image.jpg", bytes: 100 },
     };
+    const blank: Snapshot = { revision: 0, jobs: [], historyError: null };
     const { receive } = useQueue.getState();
-    receive({ revision: 3, jobs: [job] });
-    receive({ revision: 0, jobs: [] });
-    receive({ revision: 3, jobs: [] });
+    receive({ ...blank, revision: 3, jobs: [job] });
+    receive(blank);
+    receive({ ...blank, revision: 3 });
     expect(useQueue.getState().snapshot.jobs).toEqual([job]);
-    receive({ revision: 7, jobs: [] });
-    expect(useQueue.getState().snapshot).toEqual({ revision: 7, jobs: [] });
+    receive({ ...blank, revision: 7 });
+    expect(useQueue.getState().snapshot).toEqual({ ...blank, revision: 7 });
   });
 });

@@ -10,7 +10,9 @@ import { chromium, expect } from "@playwright/test";
 const mode = process.argv[2];
 if (!["debug", "release"].includes(mode))
   throw Error("Specify debug or release");
-const executable = resolve("src-tauri", "target", mode, "fileforge.exe");
+const executable = process.argv[3]
+  ? resolve(process.argv[3])
+  : resolve("src-tauri", "target", mode, "fileforge.exe");
 const profile = await mkdtemp(join(tmpdir(), "fileforge-smoke-"));
 if (
   dirname(resolve(profile)) !== resolve(tmpdir()) ||
@@ -24,10 +26,15 @@ await new Promise((ok, fail) =>
 const port = portProbe.address().port;
 await new Promise((ok) => portProbe.close(ok));
 const endpoint = "http://127.0.0.1:" + port;
+const { SystemRoot: windows } = process.env;
+const appEnv = Object.fromEntries(
+  Object.entries(process.env).filter(([key]) => key.toLowerCase() !== "path"),
+);
 const child = spawn(executable, [], {
   windowsHide: true,
   env: {
-    ...process.env,
+    ...appEnv,
+    Path: [join(windows, "System32"), windows].join(";"),
     WEBVIEW2_USER_DATA_FOLDER: profile,
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=" + port,
   },
@@ -59,37 +66,25 @@ try {
   const context = browser.contexts()[0];
   const page = context.pages()[0] ?? (await context.waitForEvent("page"));
   await expect(
-    page.getByRole("heading", { name: "Рабочая область" }),
+    page.getByRole("heading", { name: "Конвертация изображений" }),
   ).toBeVisible();
-  const run = page.getByRole("button", { name: "Запустить проверку" });
-  if (mode === "debug") {
-    await run.click();
-    await expect(page.getByText("Завершено", { exact: true })).toHaveCount(1);
-    await page.getByRole("button", { name: "Вся очередь" }).click();
-    // Submit without a UI refresh: the second row must arrive through native events.
-    await page.evaluate(() =>
-      window.__TAURI_INTERNALS__.invoke("submit_job", {
-        request: { operationId: "dev.check-contract", options: {} },
-      }),
-    );
-    await expect(page.getByText("Завершено", { exact: true })).toHaveCount(2);
-    await page.reload();
-    await expect(page.getByText("Завершено", { exact: true })).toHaveCount(2);
-  } else {
-    await expect(page.getByText("Пока нет доступных операций")).toBeVisible();
-    await expect(run).toHaveCount(0);
-    const rejection = await page.evaluate(async () => {
-      try {
-        await window.__TAURI_INTERNALS__.invoke("submit_job", {
-          request: { operationId: "dev.check-contract", options: {} },
-        });
-      } catch (error) {
-        return error.code;
-      }
-      return null;
-    });
-    expect(rejection).toBe("unknown_operation");
-  }
+  await expect(
+    page.getByRole("button", { name: "Выбрать файлы" }),
+  ).toBeEnabled();
+  const operations = await page.evaluate(() =>
+    window.__TAURI_INTERNALS__.invoke("list_operations"),
+  );
+  expect(operations.map((operation) => operation.id)).toEqual([
+    "image.convert",
+  ]);
+  await page.getByRole("button", { name: "Очередь", exact: true }).click();
+  await expect(page.getByText("Очередь пуста")).toBeVisible();
+  await page.getByRole("button", { name: "История", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "История", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("Загружаем историю…")).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
   console.log("Windows native smoke passed (" + mode + ")");
 } finally {
   if (browser) await browser.close();

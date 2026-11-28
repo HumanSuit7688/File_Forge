@@ -22,7 +22,6 @@ jobs:
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
       - run: cargo test --manifest-path src-tauri/Cargo.toml --locked
-      - run: cargo test --release --manifest-path src-tauri/Cargo.toml --locked registry_matches_build_profile
       - run: npm run tauri build -- --debug --no-bundle
       - run: node tests/native/smoke.mjs debug
       - run: npm run tauri build -- --no-bundle

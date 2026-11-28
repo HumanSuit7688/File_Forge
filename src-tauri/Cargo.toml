@@ -1,6 +1,6 @@
 [package]
 name = "fileforge"
-version = "0.0.1"
+version = "0.1.0"
 edition = "2021"
 publish = false
 build = "build.rs"
@@ -15,3 +15,12 @@ serde_json = "1"
 tokio = { version = "1", features = ["sync", "rt", "macros", "time"] }
 tracing = "0.1"
 tracing-subscriber = "0.3"
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+tempfile = "3"
+dunce = "1"
+rusqlite = { version = "0.38", features = ["bundled"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }

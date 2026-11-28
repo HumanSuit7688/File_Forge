@@ -1,30 +1,193 @@
-use crate::domain::{JobRequest, Operation, Problem, Snapshot};
-use crate::{engines, queue::Queue};
+use crate::domain::{BatchRequest, Job, Operation, Problem, Snapshot};
+use crate::queue::{Notify, Queue};
+use crate::selection::{self, Preview, Selection, SelectionUpdate};
+use crate::storage::Settings;
+use crate::{engines, filesystem};
+use std::path::Path;
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, State, Window};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
+use tokio::sync::oneshot;
 
-#[tauri::command]
-pub fn list_operations() -> Vec<Operation> {
-    engines::adapters().iter().map(|a| a.operation()).collect()
+pub struct AppState {
+    pub queue: Result<Queue, Problem>,
+    pub selection: Arc<Selection>,
+}
+
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, Problem> + Send + 'static,
+) -> Result<T, Problem> {
+    tokio::task::spawn_blocking(work).await.map_err(|_| {
+        Problem::new(
+            "worker_error",
+            "Операция прервалась из-за внутренней ошибки.",
+        )
+    })?
+}
+
+fn notify(app: AppHandle) -> Notify {
+    Arc::new(move |snapshot| {
+        if let Err(error) = app.emit_to("main", "queue-changed", snapshot) {
+            tracing::warn!(%error, "queue notification failed");
+        }
+    })
 }
 
 #[tauri::command]
-pub fn queue_snapshot(queue: State<'_, Queue>) -> Snapshot {
-    queue.snapshot()
+pub fn list_operations() -> [Operation; 1] {
+    engines::operations()
 }
 
 #[tauri::command]
-pub async fn submit_job(
-    request: JobRequest,
-    queue: State<'_, Queue>,
+pub fn queue_snapshot(state: State<'_, AppState>) -> Result<Snapshot, Problem> {
+    Ok(state.queue.clone()?.snapshot())
+}
+
+#[tauri::command]
+pub async fn pick_inputs(
+    window: Window,
+    state: State<'_, AppState>,
+) -> Result<Option<SelectionUpdate>, Problem> {
+    let (reply, result) = oneshot::channel();
+    window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .add_filter("PNG, JPEG, WebP", &["png", "jpg", "jpeg", "webp"])
+        .pick_files(move |paths| {
+            let _ = reply.send(paths);
+        });
+    let paths = result.await.map_err(|_| dialog_error())?;
+    Ok(paths.map(|paths| {
+        let paths: Vec<_> = paths
+            .into_iter()
+            .filter_map(|path| path.into_path().ok())
+            .collect();
+        state.selection.register(&paths)
+    }))
+}
+
+#[tauri::command]
+pub async fn pick_directory(
+    window: Window,
+    state: State<'_, AppState>,
+) -> Result<Option<Settings>, Problem> {
+    let storage = state.queue.clone()?.storage;
+    let (reply, result) = oneshot::channel();
+    window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .pick_folder(move |path| {
+            let _ = reply.send(path);
+        });
+    let Some(path) = result.await.map_err(|_| dialog_error())? else {
+        return Ok(None);
+    };
+    let path = path.into_path().map_err(|_| dialog_error())?;
+    blocking(move || {
+        let path = filesystem::directory(&path)?;
+        storage.set("directory", path.to_str())?;
+        storage.settings().map(Some)
+    })
+    .await
+}
+
+fn dialog_error() -> Problem {
+    Problem::new("dialog_error", "Не удалось открыть системный диалог.")
+}
+
+#[tauri::command]
+pub async fn preview_batch(
+    request: BatchRequest,
+    state: State<'_, AppState>,
+) -> Result<Preview, Problem> {
+    let storage = state.queue.clone()?.storage;
+    let selection = state.selection.clone();
+    blocking(move || {
+        let settings = storage.settings()?;
+        selection::build_plan(&selection, &request, settings.directory.as_deref())
+            .map(|(preview, _)| preview)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn submit_batch(
+    request: BatchRequest,
+    state: State<'_, AppState>,
     app: AppHandle,
-) -> Result<u32, Problem> {
-    queue.submit(
-        request,
-        Arc::new(move |snapshot| {
-            if let Err(error) = app.emit_to("main", "queue-changed", snapshot) {
-                tracing::warn!(%error, "queue notification failed");
-            }
-        }),
-    )
+) -> Result<i64, Problem> {
+    let queue = state.queue.clone()?;
+    let selection = state.selection.clone();
+    blocking(move || {
+        let settings = queue.storage.settings()?;
+        let (_, plans) =
+            selection::build_plan(&selection, &request, settings.directory.as_deref())?;
+        queue.submit(plans, notify(app))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn cancel_job(
+    id: i64,
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> Result<(), Problem> {
+    let queue = state.queue.clone()?;
+    blocking(move || queue.cancel(id, notify(app))).await
+}
+
+#[tauri::command]
+pub async fn show_result(
+    id: i64,
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> Result<(), Problem> {
+    let queue = state.queue.clone()?;
+    blocking(move || {
+        let path = queue.result_path(id)?;
+        let missing = || {
+            Problem::new(
+                "result_missing",
+                "Файл результата был перемещён или удалён.",
+            )
+        };
+        if !Path::is_file(&path) || filesystem::local_path(&path)? != path {
+            return Err(missing());
+        }
+        app.opener()
+            .reveal_item_in_dir(&path)
+            .map_err(|_| Problem::new("explorer_error", "Не удалось открыть файл в Проводнике."))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn settings(state: State<'_, AppState>) -> Result<Settings, Problem> {
+    let storage = state.queue.clone()?.storage;
+    blocking(move || storage.settings()).await
+}
+
+#[tauri::command]
+pub async fn set_theme(theme: String, state: State<'_, AppState>) -> Result<(), Problem> {
+    if !matches!(theme.as_str(), "system" | "light" | "dark") {
+        return Err(Problem::new("invalid_theme", "Тема оформления недоступна."));
+    }
+    let storage = state.queue.clone()?.storage;
+    blocking(move || storage.set("theme", Some(&theme))).await
+}
+
+#[tauri::command]
+pub async fn history(state: State<'_, AppState>) -> Result<Vec<Job>, Problem> {
+    let storage = state.queue.clone()?.storage;
+    blocking(move || storage.history()).await
+}
+
+#[tauri::command]
+pub async fn clear_history(state: State<'_, AppState>) -> Result<(), Problem> {
+    let storage = state.queue.clone()?.storage;
+    blocking(move || storage.clear_history()).await
 }

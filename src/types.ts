@@ -1,26 +1,88 @@
+export type Format = "png" | "jpeg" | "webp";
+export type Theme = "system" | "light" | "dark";
+
 export interface Operation {
   id: string;
   title: string;
   engineId: string;
+  targets: Format[];
 }
 
-export interface JobRequest {
+export interface SelectedFile {
+  id: number;
+  name: string;
+  path: string;
+}
+
+export interface SelectionUpdate {
+  files: SelectedFile[];
+  truncated: boolean;
+}
+
+export interface Settings {
+  theme: Theme | null;
+  directory: string | null;
+}
+
+export interface ImageOptions {
+  target: Format;
+  quality: number;
+  background: [number, number, number];
+  conflict: "suffix" | "skip";
+}
+
+export interface BatchRequest {
   operationId: string;
-  options: Record<string, never>;
+  inputs: number[];
+  useSavedDirectory: boolean;
+  options: ImageOptions;
+}
+
+export interface Problem {
+  code: string;
+  message: string;
+}
+
+export interface PreviewEntry {
+  id: number;
+  outputPath: string | null;
+  error: Problem | null;
+  skip: boolean;
+  alphaToBackground: boolean;
+  reduceDepth: boolean;
+}
+
+export interface Preview {
+  compatible: number;
+  skipped: number;
+  entries: PreviewEntry[];
 }
 
 export interface Job {
   id: number;
-  request: JobRequest;
+  batchId: number;
+  operationId: string;
   engineId: string;
-  status: "queued" | "running" | "succeeded" | "failed";
+  name: string;
+  conversion: { inputBytes: number; options: ImageOptions } | null;
+  status:
+    | "queued"
+    | "running"
+    | "cancelling"
+    | "succeeded"
+    | "failed"
+    | "cancelled"
+    | "skipped"
+    | "interrupted";
   createdAt: number;
   startedAt: number | null;
   finishedAt: number | null;
-  error: { code: string; message: string } | null;
+  error: Problem | null;
+  output: { path: string; bytes: number } | null;
 }
 
 export interface Snapshot {
   revision: number;
   jobs: Job[];
+  historyError: Problem | null;
 }

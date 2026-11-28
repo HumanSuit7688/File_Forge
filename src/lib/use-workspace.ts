@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { ipc } from "./ipc";
 import { useQueue } from "../stores/queue";
-import type { Operation } from "../types";
+import type { Operation, Settings } from "../types";
 
-function errorText(error: unknown) {
+export function errorText(error: unknown) {
   if (
     typeof error === "object" &&
     error &&
@@ -16,17 +16,19 @@ function errorText(error: unknown) {
 
 export function useWorkspace() {
   const [operations, setOperations] = useState<Operation[]>([]);
+  const [settings, setSettings] = useState<Settings>({
+    theme: null,
+    directory: null,
+  });
   const [phase, setPhase] = useState<"loading" | "ready" | "error">("loading");
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const [submitting, setSubmitting] = useState(false);
   const receive = useQueue((s) => s.receive);
+
   useEffect(() => {
     let active = true;
     let stop: undefined | (() => void);
     async function connect() {
-      setPhase("loading");
-      setError("");
       try {
         if (!ipc.available())
           throw Error("Откройте FileForge в отдельном окне приложения.");
@@ -37,18 +39,22 @@ export function useWorkspace() {
           stop();
           return;
         }
-        const [ops, snapshot] = await Promise.all([
+        const [ops, snapshot, settings] = await Promise.all([
           ipc.operations(),
           ipc.snapshot(),
+          ipc.settings(),
         ]);
         if (!active) return;
         receive(snapshot);
         setOperations(ops);
+        setSettings(settings);
         setPhase("ready");
       } catch (reason) {
         if (active) {
-          setPhase("error");
+          stop?.();
+          stop = undefined;
           setError(errorText(reason));
+          setPhase("error");
         }
       }
     }
@@ -59,24 +65,16 @@ export function useWorkspace() {
     };
   }, [attempt, receive]);
 
-  async function submit(operationId: string) {
-    setSubmitting(true);
-    setError("");
-    try {
-      await ipc.submit({ operationId, options: {} });
-      receive(await ipc.snapshot());
-    } catch (reason) {
-      setError(errorText(reason));
-    } finally {
-      setSubmitting(false);
-    }
-  }
   return {
     operations,
+    settings,
+    setSettings,
     phase,
     error,
-    submitting,
-    submit,
-    reconnect: () => setAttempt((n) => n + 1),
+    reconnect: () => {
+      setError("");
+      setPhase("loading");
+      setAttempt((n) => n + 1);
+    },
   };
 }
