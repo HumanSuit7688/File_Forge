@@ -3,6 +3,7 @@ import {
   ChevronRight,
   CircleAlert,
   FileStack,
+  Film,
   Files,
   FileText,
   History,
@@ -16,6 +17,7 @@ import { Converter } from "./Converter";
 import { Jobs } from "./Jobs";
 import { PdfWorkspace } from "./pdf/PdfWorkspace";
 import { DocumentWorkspace } from "./documents/Workspace";
+import { MediaWorkspace } from "./media/Workspace";
 import { ipc } from "./lib/ipc";
 import { useWorkspace, errorText } from "./lib/use-workspace";
 import { useQueue } from "./stores/queue";
@@ -110,6 +112,7 @@ const pages = [
     title: "Конвертация документов",
     icon: Files,
   },
+  { id: "media", label: "Видео и аудио", title: "Видео и аудио", icon: Film },
   { id: "queue", label: "Очередь", title: "Очередь задач", icon: ListOrdered },
   { id: "history", label: "История", title: "История", icon: History },
 ] as const;
@@ -118,6 +121,7 @@ export function App() {
   const [page, setPage] = useState<(typeof pages)[number]["id"]>("home");
   const [pdfOpened, setPdfOpened] = useState(false);
   const [documentsOpened, setDocumentsOpened] = useState(false);
+  const [mediaOpened, setMediaOpened] = useState(false);
   const [systemDark, setSystemDark] = useState(
     () => matchMedia("(prefers-color-scheme: dark)").matches,
   );
@@ -168,6 +172,7 @@ export function App() {
               onClick={() => {
                 if (item.id === "pdf") setPdfOpened(true);
                 if (item.id === "documents") setDocumentsOpened(true);
+                if (item.id === "media") setMediaOpened(true);
                 setPage(item.id);
               }}
             >
@@ -181,7 +186,7 @@ export function App() {
             {dark ? <Sun /> : <Moon />}
             {dark ? "Светлая тема" : "Тёмная тема"}
           </button>
-          <small>FileForge · 0.3.0</small>
+          <small>FileForge · 0.4.0</small>
         </div>
       </aside>
       <div className="workspace">
@@ -249,6 +254,15 @@ export function App() {
               {documentsOpened && (
                 <div hidden={page !== "documents"}>
                   <DocumentWorkspace
+                    directory={settings.directory}
+                    updateSettings={setSettings}
+                    onSubmit={() => setPage("queue")}
+                  />
+                </div>
+              )}
+              {mediaOpened && (
+                <div hidden={page !== "media"}>
+                  <MediaWorkspace
                     directory={settings.directory}
                     updateSettings={setSettings}
                     onSubmit={() => setPage("queue")}

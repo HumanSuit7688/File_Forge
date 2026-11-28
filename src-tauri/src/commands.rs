@@ -2,7 +2,7 @@ use crate::domain::{BatchRequest, Job, Operation, Problem, Snapshot};
 use crate::queue::{Notify, Queue};
 use crate::selection::{self, Preview, Selection, SelectionUpdate};
 use crate::storage::Settings;
-use crate::{documents, engines, filesystem, pdf};
+use crate::{documents, engines, filesystem, media, pdf};
 use std::path::Path;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, State, Window};
@@ -379,6 +379,104 @@ pub async fn submit_documents(
     blocking(move || {
         let plans = documents::plan(&selection, &queue.storage, request)?;
         queue.submit_documents(plans, notify(app))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn pick_media(
+    window: Window,
+    state: State<'_, AppState>,
+) -> Result<Option<SelectionUpdate>, Problem> {
+    let (reply, result) = oneshot::channel();
+    window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .add_filter("Видео и аудио", media::EXTENSIONS)
+        .pick_file(move |path| {
+            let _ = reply.send(path);
+        });
+    Ok(result
+        .await
+        .map_err(|_| dialog_error())?
+        .and_then(|path| path.into_path().ok())
+        .map(|path| state.selection.register(&[path])))
+}
+
+#[tauri::command]
+pub async fn media_engine(state: State<'_, AppState>) -> Result<media::EngineStatus, Problem> {
+    let storage = state.queue.clone()?.storage;
+    blocking(move || Ok(media::Engine::status(&storage))).await
+}
+
+#[tauri::command]
+pub async fn pick_media_engine(
+    window: Window,
+    state: State<'_, AppState>,
+) -> Result<Option<media::EngineStatus>, Problem> {
+    let storage = state.queue.clone()?.storage;
+    let (reply, result) = oneshot::channel();
+    window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("ffmpeg.exe")
+        .add_filter("FFmpeg", &["exe"])
+        .pick_file(move |path| {
+            let _ = reply.send(path);
+        });
+    let Some(path) = result.await.map_err(|_| dialog_error())? else {
+        return Ok(None);
+    };
+    let path = path.into_path().map_err(|_| dialog_error())?;
+    blocking(move || {
+        media::Engine::set(&storage, Some(&path))?;
+        Ok(Some(media::Engine::status(&storage)))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn reset_media_engine(
+    state: State<'_, AppState>,
+) -> Result<media::EngineStatus, Problem> {
+    let storage = state.queue.clone()?.storage;
+    blocking(move || {
+        media::Engine::set(&storage, None)?;
+        Ok(media::Engine::status(&storage))
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn open_media_engine_site(app: AppHandle) -> Result<(), Problem> {
+    app.opener()
+        .open_url(media::WEBSITE, None::<&str>)
+        .map_err(|_| Problem::new("website_error", "Не удалось открыть страницу FFmpeg."))
+}
+
+#[tauri::command]
+pub async fn media_metadata(
+    id: u64,
+    state: State<'_, AppState>,
+) -> Result<media::Metadata, Problem> {
+    let source = selected_path(&state, id)?;
+    let storage = state.queue.clone()?.storage;
+    blocking(move || media::inspect(&storage, &source)).await
+}
+
+#[tauri::command]
+pub async fn submit_media(
+    request: media::Request,
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> Result<i64, Problem> {
+    let source = selected_path(&state, request.input)?;
+    let queue = state.queue.clone()?;
+    blocking(move || {
+        let plan = media::plan(&queue.storage, &source, request)?;
+        queue.submit_media(plan, notify(app))
     })
     .await
 }

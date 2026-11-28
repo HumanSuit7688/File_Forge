@@ -97,6 +97,16 @@ try {
     page.getByRole("heading", { name: "LibreOffice" }),
   ).toBeVisible();
   await expect(page.getByRole("heading", { name: "Pandoc" })).toBeVisible();
+  await page
+    .getByRole("button", { name: "Видео и аудио", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Видео и аудио", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "FFmpeg", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Указать путь", exact: true }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Очередь", exact: true }).click();
   await expect(page.getByText("Очередь пуста")).toBeVisible();
   await page.getByRole("button", { name: "История", exact: true }).click();

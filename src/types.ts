@@ -79,6 +79,7 @@ export interface Job {
   finishedAt: number | null;
   error: Problem | null;
   output: { path: string; bytes: number } | null;
+  progress?: number;
 }
 
 export interface Snapshot {

@@ -127,6 +127,8 @@ pub struct Job {
     pub finished_at: Option<u64>,
     pub error: Option<Problem>,
     pub output: Option<Output>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<u8>,
 }
 
 #[derive(Clone, Default, Serialize)]

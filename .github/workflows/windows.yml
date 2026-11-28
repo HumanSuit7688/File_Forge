@@ -39,6 +39,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Pandoc extraction failed' }
           $env:FILEFORGE_TEST_PANDOC = Join-Path $dir 'pandoc-3.14/pandoc.exe'
           cargo test --manifest-path src-tauri/Cargo.toml --locked pandoc_preserves -- --ignored
+      - name: FFmpeg integration
+        shell: pwsh
+        run: |
+          $dir = (New-Item -ItemType Directory -Force .local/ffmpeg-ci).FullName
+          $zip = Join-Path $dir 'ffmpeg.zip'
+          curl.exe -fLSs --retry 2 --max-time 300 https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip -o $zip
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash $zip).Hash -ne 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd') { throw 'FFmpeg verification failed' }
+          tar.exe -xf $zip -C $dir ffmpeg-9.1-essentials_build/bin/ffmpeg.exe ffmpeg-9.1-essentials_build/bin/ffprobe.exe
+          if ($LASTEXITCODE -ne 0) { throw 'FFmpeg extraction failed' }
+          $env:FILEFORGE_TEST_FFMPEG = Join-Path $dir 'ffmpeg-9.1-essentials_build/bin/ffmpeg.exe'
+          cargo test --manifest-path src-tauri/Cargo.toml --locked converts_real_media -- --ignored
       - run: npm run tauri build -- --debug --no-bundle
       - run: node tests/native/smoke.mjs debug
       - run: npm run tauri build -- --no-bundle

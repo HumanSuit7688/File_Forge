@@ -3,6 +3,7 @@ mod documents;
 mod domain;
 mod engines;
 mod filesystem;
+mod media;
 #[cfg(test)]
 mod mvp_tests;
 mod pdf;
@@ -68,7 +69,14 @@ pub fn run() {
             commands::pick_document_engine,
             commands::reset_document_engine,
             commands::open_document_engine_site,
-            commands::submit_documents
+            commands::submit_documents,
+            commands::pick_media,
+            commands::media_metadata,
+            commands::media_engine,
+            commands::pick_media_engine,
+            commands::reset_media_engine,
+            commands::open_media_engine_site,
+            commands::submit_media
         ])
         .run(tauri::generate_context!())
         .expect("failed to run FileForge");

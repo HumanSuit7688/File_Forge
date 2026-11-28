@@ -130,6 +130,31 @@ pub fn move_without_replace(_source: &Path, _destination: &Path) -> io::Result<(
     Err(io::ErrorKind::Unsupported.into())
 }
 
+pub fn publish_staged_file(
+    staged: &Path,
+    destination: &Path,
+    stem: &str,
+    extension: &str,
+) -> Result<PathBuf, Problem> {
+    if directory(destination)? != destination {
+        return Err(write_error());
+    }
+    for i in 0..1000 {
+        let name = if i == 0 {
+            format!("{stem}.{extension}")
+        } else {
+            format!("{stem} ({i}).{extension}")
+        };
+        let path = destination.join(name);
+        match move_without_replace(staged, &path) {
+            Ok(()) => return Ok(path),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists || path.exists() => {}
+            Err(_) => return Err(write_error()),
+        }
+    }
+    Err(name_limit())
+}
+
 fn name_limit() -> Problem {
     Problem::new("name_limit", "Не удалось подобрать свободное имя файла.")
 }

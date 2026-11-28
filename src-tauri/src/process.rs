@@ -1,5 +1,6 @@
 use crate::domain::Problem;
 use std::ffi::OsString;
+use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -18,7 +19,28 @@ pub fn run(
     limits: &Limits,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(i32, String), Problem> {
+    execute(exe, args, limits, cancelled, None)
+}
+
+pub fn run_progress(
+    exe: &Path,
+    args: &[OsString],
+    limits: &Limits,
+    cancelled: &dyn Fn() -> bool,
+    lines: &mut dyn FnMut(&str),
+) -> Result<i32, Problem> {
+    execute(exe, args, limits, cancelled, Some(lines)).map(|(code, _)| code)
+}
+
+fn execute(
+    exe: &Path,
+    args: &[OsString],
+    limits: &Limits,
+    cancelled: &dyn Fn() -> bool,
+    mut lines: Option<&mut dyn FnMut(&str)>,
+) -> Result<(i32, String), Problem> {
     const MAX_DIAGNOSTICS: u64 = 128 * 1024;
+    const MAX_PROGRESS: u64 = 4 * 1024 * 1024;
     let execution_error = || {
         Problem::new(
             "engine_start",
@@ -29,14 +51,26 @@ pub fn run(
     if cancelled() {
         return Err(cancelled_error());
     }
-    let mut output = tempfile::tempfile().map_err(|_| execution_error())?;
+    let mut output = tempfile::NamedTempFile::new().map_err(|_| execution_error())?;
+    // Reopen creates a separate file cursor. Cloning the Windows handle would share the writer's cursor.
+    let writer = output.reopen().map_err(|_| execution_error())?;
+    let stderr = if lines.is_some() {
+        Stdio::null()
+    } else {
+        Stdio::from(writer.try_clone().map_err(|_| execution_error())?)
+    };
+    let max_output = if lines.is_some() {
+        MAX_PROGRESS
+    } else {
+        MAX_DIAGNOSTICS
+    };
     let mut command = Command::new(exe);
     command
         .args(args)
         .current_dir(exe.parent().ok_or_else(execution_error)?)
         .stdin(Stdio::null())
-        .stderr(output.try_clone().map_err(|_| execution_error())?)
-        .stdout(output.try_clone().map_err(|_| execution_error())?);
+        .stderr(stderr)
+        .stdout(writer);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -56,6 +90,7 @@ pub fn run(
         }
     }
     let deadline = Instant::now() + Duration::from_secs(limits.seconds);
+    let mut pending = Vec::new();
     let status = loop {
         let stop = if cancelled() {
             Some(cancelled_error())
@@ -68,10 +103,15 @@ pub fn run(
                 ),
             ))
         } else if output
+            .as_file()
             .metadata()
-            .map_or(true, |meta| meta.len() > MAX_DIAGNOSTICS)
+            .map_or(true, |meta| meta.len() > max_output)
         {
             Some(execution_error())
+        } else if let Some(callback) = lines.as_deref_mut() {
+            read_lines(output.as_file_mut(), &mut pending, callback)
+                .err()
+                .map(|_| execution_error())
         } else {
             None
         };
@@ -89,6 +129,10 @@ pub fn run(
     };
     #[cfg(windows)]
     drop(job.take());
+    if let Some(callback) = lines {
+        read_lines(output.as_file_mut(), &mut pending, callback).map_err(|_| execution_error())?;
+        return Ok((status.code().unwrap_or(-1), String::new()));
+    }
     output
         .seek(SeekFrom::Start(0))
         .map_err(|_| execution_error())?;
@@ -104,6 +148,28 @@ pub fn run(
         status.code().unwrap_or(-1),
         String::from_utf8_lossy(&bytes).into_owned(),
     ))
+}
+
+fn read_lines(
+    file: &mut File,
+    pending: &mut Vec<u8>,
+    visit: &mut dyn FnMut(&str),
+) -> std::io::Result<()> {
+    file.take(64 * 1024).read_to_end(pending)?;
+    let consumed = pending
+        .iter()
+        .rposition(|byte| *byte == b'\n')
+        .map_or(0, |i| i + 1);
+    for line in pending[..consumed].split(|byte| *byte == b'\n') {
+        if let Ok(line) = std::str::from_utf8(line) {
+            visit(line.trim_end_matches('\r'));
+        }
+    }
+    pending.drain(..consumed);
+    if pending.len() > 8192 {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    Ok(())
 }
 
 #[cfg(windows)]

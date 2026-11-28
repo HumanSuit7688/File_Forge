@@ -1,5 +1,5 @@
 use crate::domain::{now_ms, Conversion, Job, Output, Problem, Snapshot, Status};
-use crate::{documents, engines, filesystem, pdf, storage::Storage};
+use crate::{documents, engines, filesystem, media, pdf, storage::Storage};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -10,6 +10,7 @@ const LIMIT: usize = 200;
 struct State {
     snapshot: Snapshot,
     workers: usize,
+    media_running: bool,
     external_plans: HashMap<i64, Work>,
 }
 
@@ -17,12 +18,14 @@ enum Work {
     Image(Conversion),
     Pdf(Arc<pdf::Tools>, pdf::Plan),
     Document(documents::Plan),
+    Media(media::Plan),
 }
 
 enum Staged {
     Image(engines::Staged),
     Pdf(pdf::Prepared),
     Document(documents::Prepared),
+    Media(media::Prepared),
 }
 
 #[derive(Clone)]
@@ -73,6 +76,7 @@ impl Queue {
                 finished_at: None,
                 error: None,
                 output: None,
+                progress: None,
             })
             .collect();
         self.enqueue(jobs, Vec::new(), notify)
@@ -126,6 +130,23 @@ impl Queue {
             plans.into_iter().map(Work::Document).collect(),
             notify,
         )
+    }
+
+    pub fn submit_media(&self, plan: media::Plan, notify: Notify) -> Result<i64, Problem> {
+        let name = format!(
+            "{} → {}",
+            plan.source
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy(),
+            plan.request
+                .action
+                .container()
+                .extension()
+                .to_ascii_uppercase()
+        );
+        let job = external_job(plan.request.action.id(), "ffmpeg", name);
+        self.enqueue(vec![job], vec![Work::Media(plan)], notify)
     }
 
     fn enqueue(&self, mut jobs: Vec<Job>, work: Vec<Work>, notify: Notify) -> Result<i64, Problem> {
@@ -219,12 +240,10 @@ impl Queue {
         loop {
             let (id, plan, snapshot) = {
                 let mut state = self.state.lock().unwrap();
-                let Some(job) = state
-                    .snapshot
-                    .jobs
-                    .iter_mut()
-                    .find(|job| job.status == Status::Queued)
-                else {
+                let allow_media = !state.media_running;
+                let Some(job) = state.snapshot.jobs.iter_mut().find(|job| {
+                    job.status == Status::Queued && (allow_media || job.engine_id != "ffmpeg")
+                }) else {
                     state.workers -= 1;
                     return;
                 };
@@ -239,6 +258,9 @@ impl Queue {
                         .remove(&id)
                         .expect("queued task has a plan")
                 };
+                if matches!(work, Work::Media(_)) {
+                    state.media_running = true;
+                }
                 (id, work, changed(&mut state))
             };
             notify(&snapshot);
@@ -262,6 +284,19 @@ impl Queue {
                 Work::Document(plan) => {
                     documents::prepare(plan, &cancelled).map(|stage| Some(Staged::Document(stage)))
                 }
+                Work::Media(plan) => media::prepare(plan, &cancelled, &mut |percent| {
+                    let snapshot = {
+                        let mut state = self.state.lock().unwrap();
+                        let job = find(&mut state, id).expect("active task exists");
+                        if job.status != Status::Running {
+                            return;
+                        }
+                        job.progress = Some(percent);
+                        changed(&mut state)
+                    };
+                    notify(&snapshot);
+                })
+                .map(|stage| Some(Staged::Media(stage))),
             }))
             .unwrap_or_else(|_| {
                 Err(Problem::new(
@@ -292,12 +327,18 @@ impl Queue {
                         (Some(Staged::Document(stage)), Work::Document(plan)) => {
                             stage.publish(plan).map(Some)
                         }
+                        (Some(Staged::Media(stage)), Work::Media(plan)) => {
+                            stage.publish(plan).map(Some)
+                        }
                         (None, _) => Ok(None),
                         _ => unreachable!("staged output matches requested operation"),
                     });
                     match published {
                         Ok(Some(output)) => {
                             job.output = Some(output);
+                            if job.progress.is_some() {
+                                job.progress = Some(100);
+                            }
                             complete(job, Status::Succeeded);
                         }
                         Ok(None) => complete(job, Status::Skipped),
@@ -306,6 +347,9 @@ impl Queue {
                             complete(job, Status::Failed);
                         }
                     }
+                }
+                if matches!(plan, Work::Media(_)) {
+                    state.media_running = false;
                 }
                 self.record_completion(&mut state, id);
                 changed(&mut state)
@@ -336,6 +380,7 @@ fn external_job(operation: &str, engine: &str, name: String) -> Job {
         finished_at: None,
         error: None,
         output: None,
+        progress: None,
     }
 }
 

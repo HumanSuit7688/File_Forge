@@ -4,6 +4,7 @@ import {
   CircleAlert,
   Clock3,
   FileImage,
+  Film,
   FolderOpen,
   Layers3,
   Loader2,
@@ -94,7 +95,11 @@ export function Jobs({
               {group.map((job) => (
                 <li key={job.id}>
                   <span className="job-icon">
-                    <FileImage size={17} />
+                    {job.engineId === "ffmpeg" ? (
+                      <Film size={17} />
+                    ) : (
+                      <FileImage size={17} />
+                    )}
                   </span>
                   <div className="job-name">
                     <strong>{job.name}</strong>
@@ -117,6 +122,16 @@ export function Jobs({
                     )}
                     {job.error && (
                       <p className="problem">{job.error.message}</p>
+                    )}
+                    {job.status === "running" && job.progress !== undefined && (
+                      <div className="job-progress">
+                        <progress
+                          value={job.progress}
+                          max={100}
+                          aria-label={`Ход обработки ${job.name}`}
+                        />
+                        <small>{job.progress} %</small>
+                      </div>
                     )}
                     {job.status === "skipped" && (
                       <small>Имя файла занято.</small>
