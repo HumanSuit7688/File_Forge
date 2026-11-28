@@ -88,6 +88,15 @@ try {
     );
     expect(availability).toEqual({ qpdf: true, pdfium: true });
   }
+  await page.getByRole("button", { name: "Документы", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Конвертация документов" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Движки", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "LibreOffice" }),
+  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Pandoc" })).toBeVisible();
   await page.getByRole("button", { name: "Очередь", exact: true }).click();
   await expect(page.getByText("Очередь пуста")).toBeVisible();
   await page.getByRole("button", { name: "История", exact: true }).click();

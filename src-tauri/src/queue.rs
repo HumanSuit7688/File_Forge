@@ -1,5 +1,5 @@
 use crate::domain::{now_ms, Conversion, Job, Output, Problem, Snapshot, Status};
-use crate::{engines, filesystem, pdf, storage::Storage};
+use crate::{documents, engines, filesystem, pdf, storage::Storage};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -10,17 +10,19 @@ const LIMIT: usize = 200;
 struct State {
     snapshot: Snapshot,
     workers: usize,
-    pdf_plans: HashMap<i64, (Arc<pdf::Tools>, pdf::Plan)>,
+    external_plans: HashMap<i64, Work>,
 }
 
 enum Work {
     Image(Conversion),
     Pdf(Arc<pdf::Tools>, pdf::Plan),
+    Document(documents::Plan),
 }
 
 enum Staged {
     Image(engines::Staged),
     Pdf(pdf::Prepared),
+    Document(documents::Prepared),
 }
 
 #[derive(Clone)]
@@ -73,7 +75,7 @@ impl Queue {
                 output: None,
             })
             .collect();
-        self.enqueue(jobs, None, notify)
+        self.enqueue(jobs, Vec::new(), notify)
     }
 
     pub fn submit_pdf(
@@ -82,12 +84,10 @@ impl Queue {
         plan: pdf::Plan,
         notify: Notify,
     ) -> Result<i64, Problem> {
-        let job = Job {
-            id: 0,
-            batch_id: 0,
-            operation_id: plan.action.id().into(),
-            engine_id: plan.action.engine().into(),
-            name: format!(
+        let job = external_job(
+            plan.action.id(),
+            plan.action.engine(),
+            format!(
                 "{} · {}",
                 plan.action.label(),
                 plan.inputs[0]
@@ -95,23 +95,40 @@ impl Queue {
                     .unwrap_or_default()
                     .to_string_lossy()
             ),
-            conversion: None,
-            status: Status::Queued,
-            created_at: now_ms(),
-            started_at: None,
-            finished_at: None,
-            error: None,
-            output: None,
-        };
-        self.enqueue(vec![job], Some((tools, plan)), notify)
+        );
+        self.enqueue(vec![job], vec![Work::Pdf(tools, plan)], notify)
     }
 
-    fn enqueue(
+    pub fn submit_documents(
         &self,
-        mut jobs: Vec<Job>,
-        pdf: Option<(Arc<pdf::Tools>, pdf::Plan)>,
+        plans: Vec<documents::Plan>,
         notify: Notify,
     ) -> Result<i64, Problem> {
+        let jobs = plans
+            .iter()
+            .map(|plan| {
+                external_job(
+                    "document.convert",
+                    plan.engine.id(),
+                    format!(
+                        "{} → {}",
+                        plan.source
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy(),
+                        plan.target.extension().to_ascii_uppercase()
+                    ),
+                )
+            })
+            .collect();
+        self.enqueue(
+            jobs,
+            plans.into_iter().map(Work::Document).collect(),
+            notify,
+        )
+    }
+
+    fn enqueue(&self, mut jobs: Vec<Job>, work: Vec<Work>, notify: Notify) -> Result<i64, Problem> {
         let (batch, workers, snapshot) = {
             let mut state = self.state.lock().unwrap();
             let active = state
@@ -127,8 +144,8 @@ impl Queue {
                 ));
             }
             let batch = self.storage.insert_batch(&mut jobs)?;
-            if let Some(pdf) = pdf {
-                state.pdf_plans.insert(batch, pdf);
+            for (job, work) in jobs.iter().zip(work) {
+                state.external_plans.insert(job.id, work);
             }
             let mut remove = (state.snapshot.jobs.len() + jobs.len()).saturating_sub(LIMIT);
             state.snapshot.jobs.retain(|job| {
@@ -165,7 +182,7 @@ impl Queue {
             match job.status {
                 Status::Queued => {
                     complete(job, Status::Cancelled);
-                    state.pdf_plans.remove(&id);
+                    state.external_plans.remove(&id);
                     self.record_completion(&mut state, id);
                 }
                 Status::Running => job.status = Status::Cancelling,
@@ -217,8 +234,10 @@ impl Queue {
                 let work = if let Some(image) = job.conversion.clone() {
                     Work::Image(image)
                 } else {
-                    let (tools, plan) = state.pdf_plans.remove(&id).expect("queued PDF has a plan");
-                    Work::Pdf(tools, plan)
+                    state
+                        .external_plans
+                        .remove(&id)
+                        .expect("queued task has a plan")
                 };
                 (id, work, changed(&mut state))
             };
@@ -239,6 +258,9 @@ impl Queue {
                 Work::Image(_) => Ok(None),
                 Work::Pdf(tools, plan) => {
                     pdf::prepare(tools, plan, &cancelled).map(|stage| Some(Staged::Pdf(stage)))
+                }
+                Work::Document(plan) => {
+                    documents::prepare(plan, &cancelled).map(|stage| Some(Staged::Document(stage)))
                 }
             }))
             .unwrap_or_else(|_| {
@@ -265,6 +287,9 @@ impl Queue {
                             })
                         }
                         (Some(Staged::Pdf(stage)), Work::Pdf(_, plan)) => {
+                            stage.publish(plan).map(Some)
+                        }
+                        (Some(Staged::Document(stage)), Work::Document(plan)) => {
                             stage.publish(plan).map(Some)
                         }
                         (None, _) => Ok(None),
@@ -294,6 +319,23 @@ impl Queue {
         if let Err(error) = self.storage.finish(job) {
             state.snapshot.history_error = Some(error);
         }
+    }
+}
+
+fn external_job(operation: &str, engine: &str, name: String) -> Job {
+    Job {
+        id: 0,
+        batch_id: 0,
+        operation_id: operation.into(),
+        engine_id: engine.into(),
+        name,
+        conversion: None,
+        status: Status::Queued,
+        created_at: now_ms(),
+        started_at: None,
+        finished_at: None,
+        error: None,
+        output: None,
     }
 }
 

@@ -2,7 +2,7 @@ use crate::domain::{BatchRequest, Job, Operation, Problem, Snapshot};
 use crate::queue::{Notify, Queue};
 use crate::selection::{self, Preview, Selection, SelectionUpdate};
 use crate::storage::Settings;
-use crate::{engines, filesystem, pdf};
+use crate::{documents, engines, filesystem, pdf};
 use std::path::Path;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, State, Window};
@@ -264,6 +264,121 @@ pub async fn submit_pdf(
         let settings = queue.storage.settings()?;
         let plan = pdf::plan(&selection, request, settings.directory.as_deref())?;
         queue.submit_pdf(pdf, plan, notify(app))
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn document_directions() -> &'static [documents::Direction] {
+    documents::DIRECTIONS
+}
+
+#[tauri::command]
+pub async fn pick_documents(
+    window: Window,
+    state: State<'_, AppState>,
+) -> Result<Option<SelectionUpdate>, Problem> {
+    let (reply, result) = oneshot::channel();
+    window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .add_filter(
+            "Документы",
+            &[
+                "doc", "docx", "odt", "rtf", "md", "markdown", "htm", "html", "txt",
+            ],
+        )
+        .pick_files(move |paths| {
+            let _ = reply.send(paths);
+        });
+    Ok(result.await.map_err(|_| dialog_error())?.map(|paths| {
+        let paths: Vec<_> = paths
+            .into_iter()
+            .filter_map(|path| path.into_path().ok())
+            .collect();
+        state.selection.register(&paths)
+    }))
+}
+
+#[tauri::command]
+pub async fn document_engines(
+    state: State<'_, AppState>,
+) -> Result<Vec<documents::EngineStatus>, Problem> {
+    let storage = state.queue.clone()?.storage;
+    blocking(move || {
+        Ok(documents::Engine::ALL
+            .into_iter()
+            .map(|engine| engine.status(&storage))
+            .collect())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn pick_document_engine(
+    engine: documents::Engine,
+    window: Window,
+    state: State<'_, AppState>,
+) -> Result<Option<documents::EngineStatus>, Problem> {
+    let storage = state.queue.clone()?.storage;
+    let (reply, result) = oneshot::channel();
+    window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title(engine.file_name())
+        .add_filter(engine.name(), &["exe", "com"])
+        .pick_file(move |path| {
+            let _ = reply.send(path);
+        });
+    let Some(path) = result.await.map_err(|_| dialog_error())? else {
+        return Ok(None);
+    };
+    let path = path.into_path().map_err(|_| dialog_error())?;
+    blocking(move || {
+        engine.set(&storage, Some(&path))?;
+        Ok(Some(engine.status(&storage)))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn reset_document_engine(
+    engine: documents::Engine,
+    state: State<'_, AppState>,
+) -> Result<documents::EngineStatus, Problem> {
+    let storage = state.queue.clone()?.storage;
+    blocking(move || {
+        engine.set(&storage, None)?;
+        Ok(engine.status(&storage))
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn open_document_engine_site(engine: documents::Engine, app: AppHandle) -> Result<(), Problem> {
+    app.opener()
+        .open_url(engine.website(), None::<&str>)
+        .map_err(|_| {
+            Problem::new(
+                "website_error",
+                "Не удалось открыть официальный сайт движка.",
+            )
+        })
+}
+
+#[tauri::command]
+pub async fn submit_documents(
+    request: documents::Request,
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> Result<i64, Problem> {
+    let queue = state.queue.clone()?;
+    let selection = state.selection.clone();
+    blocking(move || {
+        let plans = documents::plan(&selection, &queue.storage, request)?;
+        queue.submit_documents(plans, notify(app))
     })
     .await
 }

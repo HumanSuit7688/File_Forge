@@ -162,4 +162,17 @@ impl Storage {
         ).map_err(failure)?;
         Ok(())
     }
+
+    pub fn value(&self, key: &str) -> Result<Option<String>, Problem> {
+        use rusqlite::OptionalExtension;
+        self.0
+            .lock()
+            .unwrap()
+            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map(Option::flatten)
+            .map_err(failure)
+    }
 }

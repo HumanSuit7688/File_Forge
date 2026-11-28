@@ -1,10 +1,12 @@
 mod commands;
+mod documents;
 mod domain;
 mod engines;
 mod filesystem;
 #[cfg(test)]
 mod mvp_tests;
 mod pdf;
+mod process;
 mod queue;
 mod selection;
 mod storage;
@@ -59,7 +61,14 @@ pub fn run() {
             commands::pdf_availability,
             commands::pdf_metadata,
             commands::pdf_thumbnail,
-            commands::submit_pdf
+            commands::submit_pdf,
+            commands::document_directions,
+            commands::pick_documents,
+            commands::document_engines,
+            commands::pick_document_engine,
+            commands::reset_document_engine,
+            commands::open_document_engine_site,
+            commands::submit_documents
         ])
         .run(tauri::generate_context!())
         .expect("failed to run FileForge");

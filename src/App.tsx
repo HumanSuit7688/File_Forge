@@ -3,6 +3,7 @@ import {
   ChevronRight,
   CircleAlert,
   FileStack,
+  Files,
   FileText,
   History,
   Home,
@@ -14,6 +15,7 @@ import { Button } from "./components/ui/button";
 import { Converter } from "./Converter";
 import { Jobs } from "./Jobs";
 import { PdfWorkspace } from "./pdf/PdfWorkspace";
+import { DocumentWorkspace } from "./documents/Workspace";
 import { ipc } from "./lib/ipc";
 import { useWorkspace, errorText } from "./lib/use-workspace";
 import { useQueue } from "./stores/queue";
@@ -102,6 +104,12 @@ const pages = [
     icon: Home,
   },
   { id: "pdf", label: "PDF", title: "Работа с PDF", icon: FileText },
+  {
+    id: "documents",
+    label: "Документы",
+    title: "Конвертация документов",
+    icon: Files,
+  },
   { id: "queue", label: "Очередь", title: "Очередь задач", icon: ListOrdered },
   { id: "history", label: "История", title: "История", icon: History },
 ] as const;
@@ -109,6 +117,7 @@ const pages = [
 export function App() {
   const [page, setPage] = useState<(typeof pages)[number]["id"]>("home");
   const [pdfOpened, setPdfOpened] = useState(false);
+  const [documentsOpened, setDocumentsOpened] = useState(false);
   const [systemDark, setSystemDark] = useState(
     () => matchMedia("(prefers-color-scheme: dark)").matches,
   );
@@ -158,6 +167,7 @@ export function App() {
               aria-current={page === item.id ? "page" : undefined}
               onClick={() => {
                 if (item.id === "pdf") setPdfOpened(true);
+                if (item.id === "documents") setDocumentsOpened(true);
                 setPage(item.id);
               }}
             >
@@ -171,7 +181,7 @@ export function App() {
             {dark ? <Sun /> : <Moon />}
             {dark ? "Светлая тема" : "Тёмная тема"}
           </button>
-          <small>FileForge · 0.2.0</small>
+          <small>FileForge · 0.3.0</small>
         </div>
       </aside>
       <div className="workspace">
@@ -230,6 +240,15 @@ export function App() {
               {pdfOpened && (
                 <div hidden={page !== "pdf"}>
                   <PdfWorkspace
+                    directory={settings.directory}
+                    updateSettings={setSettings}
+                    onSubmit={() => setPage("queue")}
+                  />
+                </div>
+              )}
+              {documentsOpened && (
+                <div hidden={page !== "documents"}>
+                  <DocumentWorkspace
                     directory={settings.directory}
                     updateSettings={setSettings}
                     onSubmit={() => setPage("queue")}

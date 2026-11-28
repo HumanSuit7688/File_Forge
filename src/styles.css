@@ -487,3 +487,9 @@ input[type="color"] {
   opacity: 0.35;
   background: none;
 }
+
+.engine-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

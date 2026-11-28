@@ -1,6 +1,6 @@
 [package]
 name = "fileforge"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 publish = false
 build = "build.rs"
@@ -24,6 +24,9 @@ rusqlite = { version = "0.38", features = ["bundled"] }
 pdfium-render = { version = "0.9.6", default-features = false, features = ["pdfium_latest", "thread_safe", "image_025"] }
 lopdf = { version = "0.47", default-features = false }
 base64 = "0.22"
+url = "2"
+percent-encoding = "2"
+zip = { version = "8", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security"] }
