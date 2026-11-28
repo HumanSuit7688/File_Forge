@@ -1,0 +1,18 @@
+/.local/
+/node_modules/
+/dist/
+/src-tauri/target/
+/src-tauri/gen/
+/test-results/
+/playwright-report/
+*.tsbuildinfo
+
+# Local project documents
+/docs/
+*.[mM][dD]
+*.[mM][aA][rR][kK][dD][oO][wW][nN]
+!/README.md
+*.[pP][dD][fF]
+*.[dD][oO][cC]
+*.[dD][oO][cC][xX]
+*.[oO][dD][tT]
