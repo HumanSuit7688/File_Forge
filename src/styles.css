@@ -407,3 +407,83 @@ input[type="color"] {
     justify-content: flex-end;
   }
 }
+.pdf-select {
+  display: grid;
+  gap: 6px;
+  max-width: 100%;
+  font-weight: 600;
+  font-size: 14px;
+}
+.pdf-select input,
+.pdf-select select,
+.pdf-fields input {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px;
+  min-height: 40px;
+  min-width: 0;
+  background: var(--card);
+  color: var(--text);
+}
+.pdf-inputs li {
+  padding-inline: 0;
+  flex-wrap: nowrap;
+}
+.pdf-inputs button,
+.pdf-page-actions button {
+  flex-shrink: 0;
+}
+.pdf-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+.pdf-page {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 9px;
+  background: var(--card);
+  font-size: 13px;
+}
+.pdf-excluded {
+  background: var(--soft);
+}
+.pdf-excluded .pdf-thumb img {
+  opacity: 0.45;
+}
+.pdf-thumb {
+  height: 122px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 8px;
+  border-radius: 6px;
+  background: var(--base);
+  color: var(--muted);
+  overflow: hidden;
+}
+.pdf-thumb img {
+  max-width: 101px;
+  max-height: 101px;
+  object-fit: contain;
+  box-shadow: 0 1px 6px #0002;
+}
+.pdf-page-actions,
+.pdf-pager {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.pdf-page-actions {
+  justify-content: center;
+  margin-top: 6px;
+}
+.pdf-pager {
+  justify-content: center;
+  margin-top: 14px;
+}
+.icon-button:disabled {
+  cursor: default;
+  opacity: 0.35;
+  background: none;
+}

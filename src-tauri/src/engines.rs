@@ -149,6 +149,14 @@ pub struct Staged {
     pub bytes: u64,
 }
 
+pub fn decode_for_pdf(path: &Path) -> Result<RgbImage, Problem> {
+    let (_, _, mut decoder) = decoder(path)?;
+    let orientation = decoder.orientation().map_err(image_error)?;
+    let mut image = DynamicImage::from_decoder(decoder).map_err(image_error)?;
+    image.apply_orientation(orientation);
+    Ok(flatten(image, [255; 3]))
+}
+
 pub fn prepare(plan: &Conversion, cancelled: impl Fn() -> bool) -> Result<Option<Staged>, Problem> {
     if cancelled() {
         return Ok(None);

@@ -3,6 +3,7 @@ import {
   ChevronRight,
   CircleAlert,
   FileStack,
+  FileText,
   History,
   Home,
   ListOrdered,
@@ -12,6 +13,7 @@ import {
 import { Button } from "./components/ui/button";
 import { Converter } from "./Converter";
 import { Jobs } from "./Jobs";
+import { PdfWorkspace } from "./pdf/PdfWorkspace";
 import { ipc } from "./lib/ipc";
 import { useWorkspace, errorText } from "./lib/use-workspace";
 import { useQueue } from "./stores/queue";
@@ -64,7 +66,7 @@ function HistoryPage() {
               {confirm ? (
                 <>
                   <p>
-                    Удалить записи истории? Сохранённые изображения останутся на
+                    Удалить записи истории? Сохранённые файлы останутся на
                     диске.
                   </p>
                   <Button
@@ -99,12 +101,14 @@ const pages = [
     title: "Конвертация изображений",
     icon: Home,
   },
+  { id: "pdf", label: "PDF", title: "Работа с PDF", icon: FileText },
   { id: "queue", label: "Очередь", title: "Очередь задач", icon: ListOrdered },
   { id: "history", label: "История", title: "История", icon: History },
 ] as const;
 
 export function App() {
   const [page, setPage] = useState<(typeof pages)[number]["id"]>("home");
+  const [pdfOpened, setPdfOpened] = useState(false);
   const [systemDark, setSystemDark] = useState(
     () => matchMedia("(prefers-color-scheme: dark)").matches,
   );
@@ -152,7 +156,10 @@ export function App() {
             <button
               key={item.id}
               aria-current={page === item.id ? "page" : undefined}
-              onClick={() => setPage(item.id)}
+              onClick={() => {
+                if (item.id === "pdf") setPdfOpened(true);
+                setPage(item.id);
+              }}
             >
               <item.icon />
               {item.label}
@@ -164,7 +171,7 @@ export function App() {
             {dark ? <Sun /> : <Moon />}
             {dark ? "Светлая тема" : "Тёмная тема"}
           </button>
-          <small>FileForge · 0.1.0</small>
+          <small>FileForge · 0.2.0</small>
         </div>
       </aside>
       <div className="workspace">
@@ -219,6 +226,15 @@ export function App() {
                   )}
                   <Jobs jobs={[...snapshot.jobs].reverse()} />
                 </>
+              )}
+              {pdfOpened && (
+                <div hidden={page !== "pdf"}>
+                  <PdfWorkspace
+                    directory={settings.directory}
+                    updateSettings={setSettings}
+                    onSubmit={() => setPage("queue")}
+                  />
+                </div>
               )}
               {page === "history" && <HistoryPage />}
             </>

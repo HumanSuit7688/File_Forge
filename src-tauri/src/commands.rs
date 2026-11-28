@@ -2,7 +2,7 @@ use crate::domain::{BatchRequest, Job, Operation, Problem, Snapshot};
 use crate::queue::{Notify, Queue};
 use crate::selection::{self, Preview, Selection, SelectionUpdate};
 use crate::storage::Settings;
-use crate::{engines, filesystem};
+use crate::{engines, filesystem, pdf};
 use std::path::Path;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, State, Window};
@@ -13,6 +13,7 @@ use tokio::sync::oneshot;
 pub struct AppState {
     pub queue: Result<Queue, Problem>,
     pub selection: Arc<Selection>,
+    pub pdf: Arc<pdf::Tools>,
 }
 
 async fn blocking<T: Send + 'static>(
@@ -155,7 +156,8 @@ pub async fn show_result(
                 "Файл результата был перемещён или удалён.",
             )
         };
-        if !Path::is_file(&path) || filesystem::local_path(&path)? != path {
+        if filesystem::local_path(&path)? != path || !(Path::is_file(&path) || Path::is_dir(&path))
+        {
             return Err(missing());
         }
         app.opener()
@@ -190,4 +192,78 @@ pub async fn history(state: State<'_, AppState>) -> Result<Vec<Job>, Problem> {
 pub async fn clear_history(state: State<'_, AppState>) -> Result<(), Problem> {
     let storage = state.queue.clone()?.storage;
     blocking(move || storage.clear_history()).await
+}
+
+#[tauri::command]
+pub async fn pick_pdfs(
+    window: Window,
+    state: State<'_, AppState>,
+) -> Result<Option<SelectionUpdate>, Problem> {
+    let (reply, result) = oneshot::channel();
+    window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .add_filter("PDF", &["pdf"])
+        .pick_files(move |paths| {
+            let _ = reply.send(paths);
+        });
+    Ok(result.await.map_err(|_| dialog_error())?.map(|paths| {
+        let paths: Vec<_> = paths
+            .into_iter()
+            .filter_map(|path| path.into_path().ok())
+            .collect();
+        state.selection.register(&paths)
+    }))
+}
+
+fn selected_path(state: &AppState, id: u64) -> Result<std::path::PathBuf, Problem> {
+    state
+        .selection
+        .paths(&[id])?
+        .into_iter()
+        .next()
+        .and_then(|(_, path)| path)
+        .ok_or_else(|| Problem::new("pdf_input_missing", "Выберите исходный файл заново."))
+}
+
+#[tauri::command]
+pub async fn pdf_availability(state: State<'_, AppState>) -> Result<pdf::Availability, Problem> {
+    let pdf = state.pdf.clone();
+    blocking(move || Ok(pdf.availability())).await
+}
+
+#[tauri::command]
+pub async fn pdf_metadata(id: u64, state: State<'_, AppState>) -> Result<u16, Problem> {
+    let path = selected_path(&state, id)?;
+    let pdf = state.pdf.clone();
+    blocking(move || pdf.metadata(&path)).await
+}
+
+#[tauri::command]
+pub async fn pdf_thumbnail(
+    id: u64,
+    page: u16,
+    state: State<'_, AppState>,
+) -> Result<String, Problem> {
+    let path = selected_path(&state, id)?;
+    let pdf = state.pdf.clone();
+    blocking(move || pdf.thumbnail(&path, page)).await
+}
+
+#[tauri::command]
+pub async fn submit_pdf(
+    request: pdf::Request,
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> Result<i64, Problem> {
+    let queue = state.queue.clone()?;
+    let selection = state.selection.clone();
+    let pdf = state.pdf.clone();
+    blocking(move || {
+        let settings = queue.storage.settings()?;
+        let plan = pdf::plan(&selection, request, settings.directory.as_deref())?;
+        queue.submit_pdf(pdf, plan, notify(app))
+    })
+    .await
 }

@@ -106,6 +106,30 @@ pub fn write_error() -> Problem {
     )
 }
 
+#[cfg(windows)]
+pub fn move_without_replace(source: &Path, destination: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+    let wide = |path: &Path| {
+        path.as_os_str()
+            .encode_wide()
+            .chain([0])
+            .collect::<Vec<_>>()
+    };
+    let (source, destination) = (wide(source), wide(destination));
+    // Both paths are on the destination volume. With zero flags Windows refuses existing targets.
+    if unsafe { MoveFileExW(source.as_ptr(), destination.as_ptr(), 0) } != 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(not(windows))]
+pub fn move_without_replace(_source: &Path, _destination: &Path) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
 fn name_limit() -> Problem {
     Problem::new("name_limit", "Не удалось подобрать свободное имя файла.")
 }

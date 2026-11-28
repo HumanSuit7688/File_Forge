@@ -1,5 +1,6 @@
 use crate::domain::{now_ms, Conversion, Job, Output, Problem, Snapshot, Status};
-use crate::{engines, filesystem, storage::Storage};
+use crate::{engines, filesystem, pdf, storage::Storage};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 const PARALLELISM: usize = 2;
@@ -9,6 +10,17 @@ const LIMIT: usize = 200;
 struct State {
     snapshot: Snapshot,
     workers: usize,
+    pdf_plans: HashMap<i64, (Arc<pdf::Tools>, pdf::Plan)>,
+}
+
+enum Work {
+    Image(Conversion),
+    Pdf(Arc<pdf::Tools>, pdf::Plan),
+}
+
+enum Staged {
+    Image(engines::Staged),
+    Pdf(pdf::Prepared),
 }
 
 #[derive(Clone)]
@@ -39,7 +51,7 @@ impl Queue {
             ));
         }
         let operation = &engines::operations()[0];
-        let mut jobs: Vec<_> = plans
+        let jobs: Vec<_> = plans
             .into_iter()
             .map(|plan| Job {
                 id: 0,
@@ -61,6 +73,45 @@ impl Queue {
                 output: None,
             })
             .collect();
+        self.enqueue(jobs, None, notify)
+    }
+
+    pub fn submit_pdf(
+        &self,
+        tools: Arc<pdf::Tools>,
+        plan: pdf::Plan,
+        notify: Notify,
+    ) -> Result<i64, Problem> {
+        let job = Job {
+            id: 0,
+            batch_id: 0,
+            operation_id: plan.action.id().into(),
+            engine_id: plan.action.engine().into(),
+            name: format!(
+                "{} · {}",
+                plan.action.label(),
+                plan.inputs[0]
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+            ),
+            conversion: None,
+            status: Status::Queued,
+            created_at: now_ms(),
+            started_at: None,
+            finished_at: None,
+            error: None,
+            output: None,
+        };
+        self.enqueue(vec![job], Some((tools, plan)), notify)
+    }
+
+    fn enqueue(
+        &self,
+        mut jobs: Vec<Job>,
+        pdf: Option<(Arc<pdf::Tools>, pdf::Plan)>,
+        notify: Notify,
+    ) -> Result<i64, Problem> {
         let (batch, workers, snapshot) = {
             let mut state = self.state.lock().unwrap();
             let active = state
@@ -76,6 +127,9 @@ impl Queue {
                 ));
             }
             let batch = self.storage.insert_batch(&mut jobs)?;
+            if let Some(pdf) = pdf {
+                state.pdf_plans.insert(batch, pdf);
+            }
             let mut remove = (state.snapshot.jobs.len() + jobs.len()).saturating_sub(LIMIT);
             state.snapshot.jobs.retain(|job| {
                 if remove == 0 || job.status.active() {
@@ -111,6 +165,7 @@ impl Queue {
             match job.status {
                 Status::Queued => {
                     complete(job, Status::Cancelled);
+                    state.pdf_plans.remove(&id);
                     self.record_completion(&mut state, id);
                 }
                 Status::Running => job.status = Status::Cancelling,
@@ -159,28 +214,37 @@ impl Queue {
                 job.status = Status::Running;
                 job.started_at = Some(now_ms());
                 let id = job.id;
-                let plan = job.conversion.clone().expect("image job has a plan");
-                (id, plan, changed(&mut state))
+                let work = if let Some(image) = job.conversion.clone() {
+                    Work::Image(image)
+                } else {
+                    let (tools, plan) = state.pdf_plans.remove(&id).expect("queued PDF has a plan");
+                    Work::Pdf(tools, plan)
+                };
+                (id, work, changed(&mut state))
             };
             notify(&snapshot);
-            let prepared = std::panic::catch_unwind(|| {
-                if plan.planned_suffix.is_none() {
-                    return Ok(None);
+            let cancelled = || {
+                self.state
+                    .lock()
+                    .unwrap()
+                    .snapshot
+                    .jobs
+                    .iter()
+                    .any(|job| job.id == id && job.status == Status::Cancelling)
+            };
+            let prepared = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match &plan {
+                Work::Image(plan) if plan.planned_suffix.is_some() => {
+                    engines::prepare(plan, cancelled).map(|stage| stage.map(Staged::Image))
                 }
-                engines::prepare(&plan, || {
-                    self.state
-                        .lock()
-                        .unwrap()
-                        .snapshot
-                        .jobs
-                        .iter()
-                        .any(|job| job.id == id && job.status == Status::Cancelling)
-                })
-            })
+                Work::Image(_) => Ok(None),
+                Work::Pdf(tools, plan) => {
+                    pdf::prepare(tools, plan, &cancelled).map(|stage| Some(Staged::Pdf(stage)))
+                }
+            }))
             .unwrap_or_else(|_| {
                 Err(Problem::new(
                     "worker_error",
-                    "Обработка изображения прервалась из-за внутренней ошибки.",
+                    "Обработка файла прервалась из-за внутренней ошибки.",
                 ))
             });
             let snapshot = {
@@ -191,14 +255,20 @@ impl Queue {
                     drop(prepared);
                     complete(job, Status::Cancelled);
                 } else {
-                    let published = prepared.and_then(|stage| match stage {
-                        Some(stage) => filesystem::publish(stage.file, &plan).map(|path| {
-                            path.map(|path| Output {
-                                path,
-                                bytes: stage.bytes,
+                    let published = prepared.and_then(|stage| match (stage, &plan) {
+                        (Some(Staged::Image(stage)), Work::Image(plan)) => {
+                            filesystem::publish(stage.file, plan).map(|path| {
+                                path.map(|path| Output {
+                                    path,
+                                    bytes: stage.bytes,
+                                })
                             })
-                        }),
-                        None => Ok(None),
+                        }
+                        (Some(Staged::Pdf(stage)), Work::Pdf(_, plan)) => {
+                            stage.publish(plan).map(Some)
+                        }
+                        (None, _) => Ok(None),
+                        _ => unreachable!("staged output matches requested operation"),
                     });
                     match published {
                         Ok(Some(output)) => {

@@ -77,6 +77,17 @@ try {
   expect(operations.map((operation) => operation.id)).toEqual([
     "image.convert",
   ]);
+  await page.getByRole("button", { name: "PDF", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Работа с PDF" }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Операция")).toBeVisible();
+  if (process.env.FILEFORGE_EXPECT_PDF === "1") {
+    const availability = await page.evaluate(() =>
+      window.__TAURI_INTERNALS__.invoke("pdf_availability"),
+    );
+    expect(availability).toEqual({ qpdf: true, pdfium: true });
+  }
   await page.getByRole("button", { name: "Очередь", exact: true }).click();
   await expect(page.getByText("Очередь пуста")).toBeVisible();
   await page.getByRole("button", { name: "История", exact: true }).click();

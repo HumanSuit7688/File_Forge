@@ -22,7 +22,15 @@ jobs:
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
       - run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+      - name: PDF engine integration
+        shell: pwsh
+        run: |
+          ./scripts/prepare-pdf-engines.ps1
+          $env:FILEFORGE_PDF_TEST_ENGINES = (Resolve-Path .local/pdf-engines).Path
+          cargo test --manifest-path src-tauri/Cargo.toml --locked -- --ignored
       - run: npm run tauri build -- --debug --no-bundle
       - run: node tests/native/smoke.mjs debug
       - run: npm run tauri build -- --no-bundle
       - run: node tests/native/smoke.mjs release
+        env:
+          FILEFORGE_EXPECT_PDF: "1"

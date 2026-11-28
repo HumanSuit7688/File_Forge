@@ -4,6 +4,7 @@ mod engines;
 mod filesystem;
 #[cfg(test)]
 mod mvp_tests;
+mod pdf;
 mod queue;
 mod selection;
 mod storage;
@@ -29,6 +30,9 @@ pub fn run() {
             app.manage(AppState {
                 queue,
                 selection: Default::default(),
+                pdf: std::sync::Arc::new(pdf::Tools::new(
+                    app.path().resource_dir()?.join("pdf-engines"),
+                )),
             });
             Ok(())
         })
@@ -50,7 +54,12 @@ pub fn run() {
             commands::settings,
             commands::set_theme,
             commands::history,
-            commands::clear_history
+            commands::clear_history,
+            commands::pick_pdfs,
+            commands::pdf_availability,
+            commands::pdf_metadata,
+            commands::pdf_thumbnail,
+            commands::submit_pdf
         ])
         .run(tauri::generate_context!())
         .expect("failed to run FileForge");
