@@ -13,6 +13,13 @@ if (!["debug", "release"].includes(mode))
 const executable = process.argv[3]
   ? resolve(process.argv[3])
   : resolve("src-tauri", "target", mode, "fileforge.exe");
+const requestedPort = Number(process.env.FILEFORGE_SMOKE_PORT ?? 0);
+if (
+  !Number.isInteger(requestedPort) ||
+  requestedPort < 0 ||
+  requestedPort > 65535
+)
+  throw Error("Invalid FILEFORGE_SMOKE_PORT");
 const profile = await mkdtemp(join(tmpdir(), "fileforge-smoke-"));
 if (
   dirname(resolve(profile)) !== resolve(tmpdir()) ||
@@ -21,7 +28,7 @@ if (
   throw Error("Unexpected smoke profile path");
 const portProbe = createServer();
 await new Promise((ok, fail) =>
-  portProbe.once("error", fail).listen(0, "127.0.0.1", ok),
+  portProbe.once("error", fail).listen(requestedPort, "127.0.0.1", ok),
 );
 const port = portProbe.address().port;
 await new Promise((ok) => portProbe.close(ok));
@@ -50,7 +57,11 @@ try {
       .poll(
         async () => {
           try {
-            return (await fetch(endpoint + "/json/version")).status;
+            const response = await fetch(endpoint + "/json/version", {
+              signal: AbortSignal.timeout(2000),
+            });
+            await response.body?.cancel();
+            return response.status;
           } catch {
             return 0;
           }

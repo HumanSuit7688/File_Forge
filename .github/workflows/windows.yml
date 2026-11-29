@@ -51,8 +51,23 @@ jobs:
           $env:FILEFORGE_TEST_FFMPEG = Join-Path $dir 'ffmpeg-9.1-essentials_build/bin/ffmpeg.exe'
           cargo test --manifest-path src-tauri/Cargo.toml --locked converts_real_media -- --ignored
       - run: npm run tauri build -- --debug --no-bundle
-      - run: node tests/native/smoke.mjs debug
       - run: npm run tauri build -- --no-bundle
-      - run: node tests/native/smoke.mjs release
+      - name: Native Windows smoke tests
+        shell: pwsh
         env:
-          FILEFORGE_EXPECT_PDF: "1"
+          FILEFORGE_SMOKE_PORT: "49221"
+        run: |
+          # Elevated WebView2 hosts ignore debugging flags from the environment.
+          $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          $app = 'fileforge.exe'
+          if (!(Test-Path -LiteralPath $policy)) { New-Item -Path $policy -Force | Out-Null }
+          New-ItemProperty -Path $policy -Name $app -Value "--remote-debugging-port=$env:FILEFORGE_SMOKE_PORT" -PropertyType String | Out-Null
+          try {
+            node tests/native/smoke.mjs debug
+            if ($LASTEXITCODE -ne 0) { throw 'Debug smoke test failed' }
+            $env:FILEFORGE_EXPECT_PDF = '1'
+            node tests/native/smoke.mjs release
+            if ($LASTEXITCODE -ne 0) { throw 'Release smoke test failed' }
+          } finally {
+            Remove-ItemProperty -LiteralPath $policy -Name $app
+          }
