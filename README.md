@@ -82,6 +82,8 @@ NSIS-установщик появляется в `src-tauri/target/release/bund
 
 ## Проверки
 
+Git использует окончания строк LF для текстовых файлов проекта, в том числе при клонировании на Windows.
+
 ```powershell
 npm run format:check
 npm run lint
