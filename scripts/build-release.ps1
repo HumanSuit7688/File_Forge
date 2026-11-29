@@ -14,7 +14,7 @@ try {
     $file = Join-Path $stage 'tauri-release.json'
     $config = @{
         bundle = @{
-            windows = @{ nsis = @{ compression = 'zlib' } }
+            windows = @{ nsis = @{ compression = 'lzma' } }
             resources = @{
                 '../.local/pdf-engines/' = 'pdf-engines/'
                 '../.local/release/THIRD-PARTY-NOTICES.txt' = 'licenses/THIRD-PARTY-NOTICES.txt'

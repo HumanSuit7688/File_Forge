@@ -4,6 +4,24 @@
   WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.${EXT}\shell\FileForge.Convert\command" "" '"$INSTDIR\${MAINBINARYNAME}.exe" --open-in-fileforge "%1"'
 !macroend
 
+!macro NSIS_HOOK_PREINSTALL
+  ; Silent upgrades skip Tauri's page for removing the previous installation.
+  ReadRegStr $0 SHCTX "${UNINSTKEY}" "DisplayVersion"
+  ReadRegStr $1 SHCTX "${MANUPRODUCTKEY}" ""
+  ReadRegStr $2 SHCTX "${UNINSTKEY}" "UninstallString"
+  ${If} $0 == "1.0.0-rc.2"
+  ${AndIf} $1 == "$INSTDIR"
+  ${AndIf} $2 == '$\"$INSTDIR\uninstall.exe$\"'
+    ClearErrors
+    ExecWait '"$INSTDIR\uninstall.exe" /S /UPDATE _?=$INSTDIR' $0
+    ${If} ${Errors}
+    ${OrIf} $0 != 0
+      SetErrorLevel 1
+      Abort "Не удалось удалить старые компоненты FileForge."
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_POSTINSTALL
   !insertmacro RegisterFileForgeVerb "png"
   !insertmacro RegisterFileForgeVerb "jpg"

@@ -27,6 +27,59 @@ function Get-VerifiedArchive($Name, $Hash, [string[]]$Urls) {
     }
 }
 
+function Remove-OfficeEditingResources([string]$Office) {
+    $resources = Join-Path $Office 'program/resource'
+    $catalogs = Get-ChildItem -LiteralPath $resources -Directory |
+        Where-Object Name -NotMatch '^(en|ru)([_-]|$)' |
+        Get-ChildItem -Recurse -File -Filter '*.mo'
+    foreach ($catalog in $catalogs) {
+        Remove-Item -LiteralPath $catalog.FullName
+    }
+
+    $extensions = Join-Path $Office 'share/extensions'
+    foreach ($extension in (Get-ChildItem -LiteralPath $extensions -Directory -Filter 'dict-*')) {
+        $config = Join-Path $extension.FullName 'dictionaries.xcu'
+        if (!(Test-Path -LiteralPath $config -PathType Leaf)) { continue }
+        $registry = [xml]::new()
+        $registry.PreserveWhitespace = $true
+        $registry.Load($config)
+        $namespaces = [System.Xml.XmlNamespaceManager]::new($registry.NameTable)
+        $namespaces.AddNamespace('oor', 'http://openoffice.org/2001/registry')
+        $thesauri = @($registry.SelectNodes(
+            "//node[prop[@oor:name='Format']/value='DICT_THES']", $namespaces
+        ))
+        if (!$thesauri.Count) { continue }
+
+        $files = foreach ($entry in $thesauri) {
+            $locations = $entry.SelectSingleNode("prop[@oor:name='Locations']/value", $namespaces)
+            foreach ($location in ($locations.InnerText -split '\s+')) {
+                if ($location -notmatch '^%origin%/([a-zA-Z0-9_-]+\.(?:dat|idx))$') {
+                    throw "Unexpected thesaurus location in $config"
+                }
+                $Matches[1]
+                if ($Matches[1].EndsWith('.dat')) {
+                    [IO.Path]::ChangeExtension($Matches[1], '.idx')
+                }
+            }
+            $null = $entry.ParentNode.RemoveChild($entry)
+        }
+        $registry.Save($config)
+        foreach ($file in ($files | Sort-Object -Unique)) {
+            $path = Join-Path $extension.FullName $file
+            if (Test-Path -LiteralPath $path -PathType Leaf) {
+                Remove-Item -LiteralPath $path
+            }
+        }
+    }
+
+    $helpPath = Join-Path $Office 'help'
+    $help = Get-Item -LiteralPath $helpPath
+    if ($help.FullName -ne $helpPath -or ($help.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Unexpected LibreOffice help folder: $helpPath"
+    }
+    Remove-Item -LiteralPath $help.FullName -Recurse -Force
+}
+
 $officeName = 'LibreOffice_26.8.3.1_Win_x86-64.msi'
 $office = Get-VerifiedArchive $officeName '0e6918c273eabbdbbd800ee0dacbbf130a14c13c2e4cec861b06dd59e015bf94' @(
     "https://downloadarchive.documentfoundation.org/libreoffice/old/26.8.3.1/win/x86_64/$officeName"
@@ -51,6 +104,7 @@ if ($msi.ExitCode -ne 0) {
     throw "LibreOffice extraction failed with Windows Installer error $($msi.ExitCode)."
 }
 Remove-Item -LiteralPath (Join-Path $officeOut $officeName)
+Remove-OfficeEditingResources $officeOut
 
 Write-Output 'Extracting verified Pandoc and FFmpeg files...'
 $pandocOut = (New-Item -ItemType Directory (Join-Path $engines 'pandoc')).FullName

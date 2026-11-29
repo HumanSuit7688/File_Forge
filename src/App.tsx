@@ -209,7 +209,7 @@ export function App() {
             {dark ? <Sun /> : <Moon />}
             {dark ? "Светлая тема" : "Тёмная тема"}
           </button>
-          <small>FileForge · 1.0.0-rc.2</small>
+          <small>FileForge · 1.0.0-rc.3</small>
         </div>
       </aside>
       <div className="workspace">
