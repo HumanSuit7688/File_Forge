@@ -44,6 +44,128 @@ async fn wait(queue: &Queue) -> Vec<crate::domain::Job> {
 }
 
 #[test]
+fn intake_classifies_all_workspaces_and_keeps_unknown_files() {
+    let selection = Selection::default();
+    let paths = [
+        "Фото.PNG",
+        "Документ.PDF",
+        "Акт.DOCX",
+        "Ролик.MKV",
+        "Таблица.CSV",
+        "Архив.zip",
+    ]
+    .map(PathBuf::from);
+    let update = serde_json::to_value(selection.register(&paths)).unwrap();
+    assert_eq!(
+        update["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|file| file["category"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["image", "pdf", "documents", "media", "data", "unsupported"]
+    );
+}
+
+#[test]
+#[ignore = "requires the verified release engines"]
+fn expanded_presets_use_real_document_pdf_and_media_adapters() {
+    let binaries = PathBuf::from(std::env::var("FILEFORGE_RECIPE_TEST_RESOURCES").unwrap());
+    let pdf_engines = PathBuf::from(std::env::var("FILEFORGE_PDF_TEST_ENGINES").unwrap());
+    let root = tempfile::tempdir().unwrap();
+    let dir = filesystem::directory(root.path()).unwrap();
+    let storage = Storage::open(&dir.join("presets.sqlite3"))
+        .unwrap()
+        .with_resources(binaries);
+    let tools = pdf::Tools::new(pdf_engines);
+    let finish = |plan: Plan| {
+        plan.check_engines(&storage, &tools).unwrap();
+        prepare(&tools, &storage, &plan, &|| false)
+            .unwrap()
+            .publish(&plan)
+            .unwrap()
+            .path
+    };
+
+    let md = dir.join("Текст для пресета.md");
+    fs::write(&md, "Пример текста FileForge").unwrap();
+    let chain = recipe(vec![
+        Step::Document {
+            source: documents::Format::Markdown,
+            target: documents::Format::Docx,
+        },
+        Step::Document {
+            source: documents::Format::Docx,
+            target: documents::Format::Pdf,
+        },
+        Step::PdfAction {
+            action: pdf::Action::Compress,
+        },
+    ]);
+    let saved = serde_json::to_string(&chain).unwrap();
+    let result = finish(plan(&md, None, serde_json::from_str(&saved).unwrap()).unwrap());
+    assert!(lopdf::Document::load(result)
+        .unwrap()
+        .extract_text(&[1])
+        .unwrap()
+        .contains("Пример текста FileForge"));
+    assert!(!dir.join("Текст для пресета.docx").exists());
+
+    let picture = dir.join("Страница.png");
+    image::DynamicImage::new_rgb8(5, 5).save(&picture).unwrap();
+    let create = || {
+        recipe(vec![Step::Pdf {
+            paper: pdf::PageSize::A4,
+            margin_mm: 10,
+        }])
+    };
+    let pdf1 = finish(plan(&picture, None, create()).unwrap());
+    let pdf2 = finish(plan(&picture, None, create()).unwrap());
+    let merge = recipe(vec![
+        Step::PdfAction {
+            action: pdf::Action::Merge,
+        },
+        Step::PdfAction {
+            action: pdf::Action::Compress,
+        },
+    ]);
+    let merged = finish(plan_with_inputs(&pdf1, std::slice::from_ref(&pdf2), None, merge).unwrap());
+    assert_eq!(tools.metadata(&merged).unwrap(), 2);
+    let split = recipe(vec![Step::PdfAction {
+        action: pdf::Action::Split { pages_per_file: 1 },
+    }]);
+    let parts = finish(plan(&merged, None, split).unwrap());
+    assert!(parts.is_dir());
+    assert_eq!(fs::read_dir(parts).unwrap().count(), 2);
+
+    let audio = dir.join("Исходный звук.wav");
+    let bytes = 88_200_u32;
+    let mut wav = Vec::new();
+    wav.extend(b"RIFF");
+    wav.extend((36 + bytes).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16_u32.to_le_bytes());
+    wav.extend(1_u16.to_le_bytes());
+    wav.extend(1_u16.to_le_bytes());
+    wav.extend(44_100_u32.to_le_bytes());
+    wav.extend(88_200_u32.to_le_bytes());
+    wav.extend(2_u16.to_le_bytes());
+    wav.extend(16_u16.to_le_bytes());
+    wav.extend(b"data");
+    wav.extend(bytes.to_le_bytes());
+    wav.resize(wav.len() + bytes as usize, 0);
+    fs::write(&audio, &wav).unwrap();
+    let audio_step = serde_json::from_value(json!({
+        "kind": "media", "action": {"kind": "audio", "container": "flac", "audioKbps": 160},
+        "startMs": 0, "endMs": null
+    }))
+    .unwrap();
+    let flac = finish(plan(&audio, None, recipe(vec![audio_step])).unwrap());
+    assert!(fs::read(flac).unwrap().starts_with(b"fLaC"));
+    assert_eq!(fs::read(audio).unwrap(), wav);
+}
+
+#[test]
 fn migrates_history_and_persists_versioned_presets() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("version-one.sqlite3");
@@ -153,7 +275,10 @@ async fn runs_repeats_and_stops_at_a_failed_middle_step() {
         })
     };
     assert_eq!(
-        prepare(&tools, &interrupted, &stop).err().unwrap().code,
+        prepare(&tools, &queue.storage, &interrupted, &stop)
+            .err()
+            .unwrap()
+            .code,
         "cancelled"
     );
     assert!(!dir.join("Строки с пробелами (2).yaml").exists());

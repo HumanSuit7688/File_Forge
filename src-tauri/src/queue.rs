@@ -25,6 +25,16 @@ enum Work {
     Recipe(Arc<pdf::Tools>, automation::Plan),
 }
 
+impl Work {
+    fn uses_media(&self) -> bool {
+        match self {
+            Self::Media(_) => true,
+            Self::Recipe(_, plan) => plan.uses_media(),
+            _ => false,
+        }
+    }
+}
+
 enum Staged {
     Image(engines::Staged),
     Pdf(pdf::Prepared),
@@ -209,20 +219,31 @@ impl Queue {
         plan: automation::Plan,
         notify: Notify,
     ) -> Result<i64, Problem> {
+        plan.check_engines(&self.storage, &tools)?;
         let mut job = external_job(
             automation::OPERATION,
-            "rust.workflow",
+            if plan.uses_media() {
+                "ffmpeg"
+            } else {
+                "rust.workflow"
+            },
             format!(
                 "{} → {}",
                 plan.source
                     .file_name()
                     .unwrap_or_default()
                     .to_string_lossy(),
-                plan.extension.to_ascii_uppercase()
+                if plan.extension.is_empty() {
+                    "папка".into()
+                } else {
+                    plan.extension.to_ascii_uppercase()
+                }
             ),
         );
         job.replay = Some(Replay::new(
-            vec![plan.source.clone()],
+            std::iter::once(plan.source.clone())
+                .chain(plan.extra_sources.iter().cloned())
+                .collect(),
             plan.destination.clone(),
             ReplayAction::Chain {
                 recipe: plan.recipe.clone(),
@@ -376,7 +397,7 @@ impl Queue {
                         .remove(&id)
                         .expect("queued task has a plan")
                 };
-                if matches!(work, Work::Media(_)) {
+                if work.uses_media() {
                     state.media_running = true;
                 }
                 (id, work, changed(&mut state))
@@ -405,8 +426,10 @@ impl Queue {
                 Work::Data(plan) => {
                     data::prepare(plan, &cancelled).map(|stage| Some(Staged::Data(stage)))
                 }
-                Work::Recipe(tools, plan) => automation::prepare(tools, plan, &cancelled)
-                    .map(|stage| Some(Staged::Recipe(stage))),
+                Work::Recipe(tools, plan) => {
+                    automation::prepare(tools, &self.storage, plan, &cancelled)
+                        .map(|stage| Some(Staged::Recipe(stage)))
+                }
                 Work::Media(plan) => media::prepare(plan, &cancelled, &mut |percent| {
                     let snapshot = {
                         let mut state = self.state.lock().unwrap();
@@ -477,7 +500,7 @@ impl Queue {
                         }
                     }
                 }
-                if matches!(plan, Work::Media(_)) {
+                if plan.uses_media() {
                     state.media_running = false;
                 }
                 self.record_completion(&mut state, id);

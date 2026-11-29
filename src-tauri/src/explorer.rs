@@ -24,17 +24,7 @@ impl Inbox {
             arguments
                 .take(MAX_INPUTS + 1 - length)
                 .map(PathBuf::from)
-                .filter(|path| {
-                    path.is_absolute()
-                        && path
-                            .extension()
-                            .and_then(|value| value.to_str())
-                            .is_some_and(|ext| {
-                                ["png", "jpg", "jpeg", "webp"]
-                                    .iter()
-                                    .any(|value| ext.eq_ignore_ascii_case(value))
-                            })
-                }),
+                .filter(|path| path.is_absolute()),
         );
         length != pending.len()
     }

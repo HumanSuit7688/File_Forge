@@ -12,6 +12,7 @@ import type {
 } from "../types";
 
 interface Props {
+  incoming?: SelectedFile;
   directions: DataDirection[];
   directory: string | null;
   updateSettings: (settings: Settings) => void;
@@ -30,12 +31,13 @@ const guides: Record<string, string> = {
 };
 
 export function DataWorkspace({
+  incoming,
   directions,
   directory,
   updateSettings,
   onSubmit,
 }: Props) {
-  const [file, setFile] = useState<SelectedFile>();
+  const [file, setFile] = useState<SelectedFile | undefined>(incoming);
   const [selected, setSelected] = useState("");
   const [delimiter, setDelimiter] = useState<Delimiter>("semicolon");
   const [useDirectory, setUseDirectory] = useState(false);

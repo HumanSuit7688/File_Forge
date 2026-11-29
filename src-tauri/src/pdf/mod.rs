@@ -16,7 +16,7 @@ use std::io::{BufWriter, Cursor, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-const MAX_INPUTS: usize = 32;
+pub(crate) const MAX_INPUTS: usize = 32;
 const MAX_PAGES: u16 = 500;
 const MAX_EXPORT: u16 = 100;
 
@@ -210,6 +210,14 @@ impl Tools {
             .map_err(Clone::clone)
     }
 
+    pub(crate) fn require(&self, action: &Action) -> Result<(), Problem> {
+        match action.engine() {
+            "qpdf" => self.qpdf().map(|_| ()),
+            "pdfium" => self.pdfium().map(|_| ()),
+            _ => Ok(()),
+        }
+    }
+
     pub fn metadata(&self, path: &Path) -> Result<u16, Problem> {
         let path = pdf_input(path)?;
         if let Ok(qpdf) = self.qpdf() {
@@ -268,43 +276,7 @@ pub fn plan(
             "Входные файлы превышают суммарный лимит 256 МиБ.",
         ));
     }
-    match &request.action {
-        Action::Merge if inputs.len() >= 2 => {}
-        Action::Create { margin_mm, .. } if *margin_mm <= 40 => {}
-        Action::Organize { pages } | Action::Extract { pages }
-            if inputs.len() == 1 && !pages.is_empty() && pages.len() <= usize::from(MAX_PAGES) =>
-        {
-            let mut seen = HashSet::new();
-            if pages.iter().any(|p| {
-                p.page == 0 || !seen.insert(p.page) || ![0, 90, 180, 270].contains(&p.rotation)
-            }) {
-                return Err(Problem::new(
-                    "pdf_pages",
-                    "Проверьте номера и повороты страниц.",
-                ));
-            }
-        }
-        Action::Split { pages_per_file }
-            if inputs.len() == 1 && (1..=MAX_PAGES).contains(pages_per_file) => {}
-        Action::Raster {
-            first,
-            last,
-            format,
-            pixels,
-        } if inputs.len() == 1
-            && *first > 0
-            && last >= first
-            && last - first < MAX_EXPORT
-            && matches!(format, Format::Png | Format::Jpeg)
-            && (300..=2400).contains(pixels) => {}
-        Action::Compress | Action::Text if inputs.len() == 1 => {}
-        _ => {
-            return Err(Problem::new(
-                "pdf_options",
-                "Проверьте число файлов, страницы и параметры операции.",
-            ))
-        }
-    }
+    validate_action(&request.action, inputs.len())?;
     let destination = if request.use_saved_directory {
         filesystem::directory(
             saved.ok_or_else(|| Problem::new("missing_directory", "Выберите папку результата."))?,
@@ -320,6 +292,47 @@ pub fn plan(
         inputs,
         destination,
     })
+}
+
+pub(crate) fn validate_action(action: &Action, input_count: usize) -> Result<(), Problem> {
+    match action {
+        Action::Merge if input_count >= 2 => {}
+        Action::Create { margin_mm, .. } if *margin_mm <= 40 => {}
+        Action::Organize { pages } | Action::Extract { pages }
+            if input_count == 1 && !pages.is_empty() && pages.len() <= usize::from(MAX_PAGES) =>
+        {
+            let mut seen = HashSet::new();
+            if pages.iter().any(|p| {
+                p.page == 0 || !seen.insert(p.page) || ![0, 90, 180, 270].contains(&p.rotation)
+            }) {
+                return Err(Problem::new(
+                    "pdf_pages",
+                    "Проверьте номера и повороты страниц.",
+                ));
+            }
+        }
+        Action::Split { pages_per_file }
+            if input_count == 1 && (1..=MAX_PAGES).contains(pages_per_file) => {}
+        Action::Raster {
+            first,
+            last,
+            format,
+            pixels,
+        } if input_count == 1
+            && *first > 0
+            && last >= first
+            && last - first < MAX_EXPORT
+            && matches!(format, Format::Png | Format::Jpeg)
+            && (300..=2400).contains(pixels) => {}
+        Action::Compress | Action::Text if input_count == 1 => {}
+        _ => {
+            return Err(Problem::new(
+                "pdf_options",
+                "Проверьте число файлов, страницы и параметры операции.",
+            ))
+        }
+    }
+    Ok(())
 }
 
 pub fn pdf_input(path: &Path) -> Result<PathBuf, Problem> {

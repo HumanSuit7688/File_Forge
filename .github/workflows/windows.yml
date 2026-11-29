@@ -65,6 +65,8 @@ jobs:
           try {
             node tests/native/smoke.mjs debug
             if ($LASTEXITCODE -ne 0) { throw 'Debug smoke test failed' }
+            node tests/native/intake.mjs
+            if ($LASTEXITCODE -ne 0) { throw 'File intake test failed' }
             $env:FILEFORGE_EXPECT_PDF = '1'
             node tests/native/smoke.mjs release
             if ($LASTEXITCODE -ne 0) { throw 'Release smoke test failed' }

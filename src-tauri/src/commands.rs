@@ -4,7 +4,7 @@ use crate::selection::{self, Preview, Selection, SelectionUpdate};
 use crate::storage::{Parallelism, Settings};
 use crate::{automation, data, documents, engines, explorer, filesystem, licenses, media, pdf};
 use serde::Serialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State, Window};
 use tauri_plugin_dialog::DialogExt;
@@ -91,14 +91,15 @@ async fn pick_single(
     selection: &Selection,
 ) -> Result<Option<SelectionUpdate>, Problem> {
     let (reply, result) = oneshot::channel();
-    window
-        .dialog()
-        .file()
-        .set_parent(&window)
-        .add_filter(label, extensions)
-        .pick_file(move |path| {
-            let _ = reply.send(path);
-        });
+    let dialog = window.dialog().file().set_parent(&window).set_title(label);
+    let dialog = if extensions.is_empty() {
+        dialog
+    } else {
+        dialog.add_filter(label, extensions)
+    };
+    dialog.pick_file(move |path| {
+        let _ = reply.send(path);
+    });
     let Some(path) = result.await.map_err(|_| dialog_error())? else {
         return Ok(None);
     };
@@ -111,13 +112,7 @@ pub async fn pick_recipe_input(
     window: Window,
     state: State<'_, AppState>,
 ) -> Result<Option<SelectionUpdate>, Problem> {
-    pick_single(
-        "Файл для цепочки",
-        &["png", "jpg", "jpeg", "webp", "csv", "json", "yaml", "yml"],
-        window,
-        &state.selection,
-    )
-    .await
+    pick_single("Файл для цепочки", &[], window, &state.selection).await
 }
 
 #[tauri::command]
@@ -130,6 +125,7 @@ pub async fn take_explorer_inputs(state: State<'_, AppState>) -> Result<Selectio
 fn recipe_plan(
     queue: &Queue,
     path: &Path,
+    extra: &[PathBuf],
     request: automation::Request,
 ) -> Result<automation::Plan, Problem> {
     let directory =
@@ -142,7 +138,26 @@ fn recipe_plan(
         } else {
             None
         };
-    automation::plan(path, directory.as_deref(), request.recipe)
+    automation::plan_with_inputs(path, extra, directory.as_deref(), request.recipe)
+}
+
+fn recipe_inputs(
+    state: &AppState,
+    request: &automation::Request,
+) -> Result<(PathBuf, Vec<PathBuf>), Problem> {
+    if request.extra_inputs.len() >= pdf::MAX_INPUTS {
+        return Err(Problem::new(
+            "recipe_inputs",
+            "Выберите до 32 исходных файлов.",
+        ));
+    }
+    let first = selected_path(state, request.input)?;
+    let extra = request
+        .extra_inputs
+        .iter()
+        .map(|id| selected_path(state, *id))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((first, extra))
 }
 
 #[tauri::command]
@@ -150,9 +165,15 @@ pub async fn preview_recipe(
     request: automation::Request,
     state: State<'_, AppState>,
 ) -> Result<std::path::PathBuf, Problem> {
-    let path = selected_path(&state, request.input)?;
+    let (path, extra) = recipe_inputs(&state, &request)?;
     let queue = state.queue.clone()?;
-    blocking(move || recipe_plan(&queue, &path, request)?.preview()).await
+    let tools = state.pdf.clone();
+    blocking(move || {
+        let plan = recipe_plan(&queue, &path, &extra, request)?;
+        plan.check_engines(&queue.storage, &tools)?;
+        plan.preview()
+    })
+    .await
 }
 
 #[tauri::command]
@@ -161,11 +182,11 @@ pub async fn submit_recipe(
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> Result<i64, Problem> {
-    let path = selected_path(&state, request.input)?;
+    let (path, extra) = recipe_inputs(&state, &request)?;
     let queue = state.queue.clone()?;
     let tools = state.pdf.clone();
     blocking(move || {
-        let plan = recipe_plan(&queue, &path, request)?;
+        let plan = recipe_plan(&queue, &path, &extra, request)?;
         queue.submit_recipe(tools, plan, notify(app))
     })
     .await
@@ -243,15 +264,32 @@ pub async fn pick_inputs(
     window: Window,
     state: State<'_, AppState>,
 ) -> Result<Option<SelectionUpdate>, Problem> {
+    pick_files(window, state, false).await
+}
+
+#[tauri::command]
+pub async fn pick_any_files(
+    window: Window,
+    state: State<'_, AppState>,
+) -> Result<Option<SelectionUpdate>, Problem> {
+    pick_files(window, state, true).await
+}
+
+async fn pick_files(
+    window: Window,
+    state: State<'_, AppState>,
+    all: bool,
+) -> Result<Option<SelectionUpdate>, Problem> {
     let (reply, result) = oneshot::channel();
-    window
-        .dialog()
-        .file()
-        .set_parent(&window)
-        .add_filter("PNG, JPEG, WebP", &["png", "jpg", "jpeg", "webp"])
-        .pick_files(move |paths| {
-            let _ = reply.send(paths);
-        });
+    let dialog = window.dialog().file().set_parent(&window);
+    let dialog = if all {
+        dialog
+    } else {
+        dialog.add_filter("PNG, JPEG, WebP", &["png", "jpg", "jpeg", "webp"])
+    };
+    dialog.pick_files(move |paths| {
+        let _ = reply.send(paths);
+    });
     let paths = result.await.map_err(|_| dialog_error())?;
     Ok(paths.map(|paths| {
         let paths: Vec<_> = paths

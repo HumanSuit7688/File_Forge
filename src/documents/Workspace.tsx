@@ -38,19 +38,23 @@ function sourceFormat(filename: string) {
 }
 
 interface Props {
+  incoming?: SelectedFile[];
   directory: string | null;
   updateSettings: (settings: Settings) => void;
   onSubmit: () => void;
 }
 
 export function DocumentWorkspace({
+  incoming,
   directory,
   updateSettings,
   onSubmit,
 }: Props) {
   const [engines, setEngines] = useState<EngineStatus[]>([]);
   const [directions, setDirections] = useState<Direction[]>([]);
-  const [files, setFiles] = useState<SelectedFile[]>([]);
+  const [files, setFiles] = useState<SelectedFile[]>(
+    incoming?.slice(0, 50) ?? [],
+  );
   const [target, setTarget] = useState<DocumentFormat>("pdf");
   const [useDirectory, setUseDirectory] = useState(Boolean(directory));
   const [enginesVisible, setEnginesVisible] = useState(false);

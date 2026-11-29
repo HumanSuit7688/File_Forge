@@ -10,7 +10,8 @@ use crate::{
     storage::Storage,
 };
 pub use engine::{Engine, EngineStatus, WEBSITE};
-use model::{Action, Container, VideoCodec};
+pub use model::Action;
+use model::{Container, VideoCodec};
 pub use model::{Metadata, Request, EXTENSIONS};
 use std::{
     ffi::OsString,
@@ -35,10 +36,39 @@ pub fn inspect(storage: &Storage, path: &Path) -> Result<Metadata, Problem> {
 }
 
 pub fn plan(storage: &Storage, path: &Path, request: Request) -> Result<Plan, Problem> {
+    plan_input(storage, path, request, false, &|| false)
+}
+
+pub(crate) fn plan_recipe(
+    storage: &Storage,
+    path: &Path,
+    request: Request,
+    stop: &dyn Fn() -> bool,
+) -> Result<Plan, Problem> {
+    plan_input(storage, path, request, true, stop)
+}
+
+fn plan_input(
+    storage: &Storage,
+    path: &Path,
+    mut request: Request,
+    automatic_track: bool,
+    stop: &dyn Fn() -> bool,
+) -> Result<Plan, Problem> {
     let engine = Engine::locate(storage)?.0;
     let source = media_path(path, &engine)?;
-    let (_, _, caps) = engine.describe()?;
-    let metadata = probe::inspect(&engine, &source, &|| false)?;
+    let (_, _, caps) = engine.describe_until(stop)?;
+    let metadata = probe::inspect(&engine, &source, stop)?;
+    if automatic_track {
+        request.audio_track = match request.action {
+            Action::Remux { container } => metadata
+                .remux
+                .iter()
+                .find(|entry| entry.container == container)
+                .and_then(|entry| entry.audio_tracks.first().copied()),
+            _ => metadata.audio.first().map(|track| track.index),
+        };
+    }
     let plan = Plan {
         destination: if request.use_saved_directory {
             let dir = storage

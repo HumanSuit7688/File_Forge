@@ -2,8 +2,11 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, FolderOpen, X } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
+import { documentIpc, type Direction } from "../documents/ipc";
 import { ipc } from "../lib/ipc";
 import { errorText } from "../lib/use-workspace";
+import { extraOptions, follows, key } from "./operations";
+import { StepFields } from "./StepFields";
 import type {
   DataDirection,
   Delimiter,
@@ -33,10 +36,6 @@ interface Props {
   onSubmit: () => void;
 }
 
-function key(step: RecipeStep) {
-  return step.kind === "data" ? step.operationId : step.kind;
-}
-
 function dataStep(direction: DataDirection): RecipeStep {
   return {
     kind: "data",
@@ -59,8 +58,9 @@ export function AutomationWorkspace({
     steps: [imageStep],
   });
   const [presets, setPresets] = useState<Preset[]>([]);
+  const [documentDirections, setDocumentDirections] = useState<Direction[]>([]);
   const [name, setName] = useState("");
-  const [file, setFile] = useState<SelectedFile>();
+  const [files, setFiles] = useState<SelectedFile[]>([]);
   const [useDirectory, setUseDirectory] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -73,13 +73,18 @@ export function AutomationWorkspace({
   }>();
   const request = useMemo(
     () =>
-      file && {
-        input: file.id,
+      files[0] && {
+        input: files[0].id,
+        extraInputs: files.slice(1).map((file) => file.id),
         useSavedDirectory: Boolean(useDirectory && directory),
         recipe,
       },
-    [file, recipe, useDirectory, directory],
+    [files, recipe, useDirectory, directory],
   );
+  const first = recipe.steps[0];
+  const many =
+    first.kind === "pdf" ||
+    (first.kind === "pdfaction" && first.action.kind === "merge");
   const preview =
     result?.request === request && result?.directory === directory
       ? result
@@ -90,6 +95,14 @@ export function AutomationWorkspace({
     void ipc.presets().then(
       (items) => {
         if (active) setPresets(items);
+      },
+      (reason) => {
+        if (active) setError(errorText(reason));
+      },
+    );
+    void documentIpc.directions().then(
+      (items) => {
+        if (active) setDocumentDirections(items);
       },
       (reason) => {
         if (active) setError(errorText(reason));
@@ -154,17 +167,18 @@ export function AutomationWorkspace({
     setSteps(steps);
   }
 
-  function append() {
-    const last = recipe.steps.at(-1);
-    const previous =
-      last?.kind === "data"
-        ? directions.find((direction) => direction.id === last.operationId)
-        : undefined;
-    const next =
-      previous &&
-      directions.find((direction) => direction.input === previous.output);
-    setSteps([...recipe.steps, next ? dataStep(next) : imageStep]);
-  }
+  const options = [
+    { label: "Конвертация изображения", step: imageStep },
+    { label: "Изображение в PDF", step: pdfStep },
+    ...directions.map((direction) => ({
+      label: direction.title,
+      step: dataStep(direction),
+    })),
+    ...extraOptions(documentDirections),
+  ];
+  const next = options.find(({ step }) =>
+    follows(recipe.steps[recipe.steps.length - 1], step, directions),
+  );
 
   return (
     <div className="converter">
@@ -259,26 +273,24 @@ export function AutomationWorkspace({
                   value={key(step)}
                   onChange={(event) => {
                     const value = event.target.value;
-                    const direction = directions.find(
-                      (item) => item.id === value,
+                    const option = options.find(
+                      ({ step }) => key(step) === value,
                     );
-                    edit(
-                      index,
-                      direction
-                        ? dataStep(direction)
-                        : value === "pdf"
-                          ? pdfStep
-                          : imageStep,
-                    );
+                    if (option) edit(index, option.step);
                   }}
                 >
-                  <option value="image">Конвертация изображения</option>
-                  <option value="pdf">Изображение в PDF</option>
-                  {directions.map((direction) => (
-                    <option key={direction.id} value={direction.id}>
-                      {direction.title}
-                    </option>
-                  ))}
+                  {options
+                    .filter(
+                      ({ step: candidate }) =>
+                        key(candidate) === key(step) ||
+                        index === 0 ||
+                        follows(recipe.steps[index - 1], candidate, directions),
+                    )
+                    .map(({ label, step }) => (
+                      <option key={key(step)} value={key(step)}>
+                        {label}
+                      </option>
+                    ))}
                 </select>
               </label>
               {step.kind === "image" && (
@@ -398,6 +410,12 @@ export function AutomationWorkspace({
                   </select>
                 </label>
               )}
+              {(step.kind === "media" || step.kind === "pdfaction") && (
+                <StepFields
+                  step={step}
+                  change={(value) => edit(index, value)}
+                />
+              )}
             </div>
             <div className="engine-actions">
               <Button
@@ -433,30 +451,77 @@ export function AutomationWorkspace({
         ))}
         <Button
           variant="outline"
-          disabled={busy || recipe.steps.length >= 5}
-          onClick={append}
+          disabled={busy || recipe.steps.length >= 5 || !next}
+          onClick={() => {
+            if (next) setSteps([...recipe.steps, next.step]);
+          }}
         >
           Добавить шаг
         </Button>
       </Card>
       <Card className="settings-card">
         <h2>Запуск</h2>
-        {file && (
-          <p className="path" title={file.path}>
-            {file.name}
-          </p>
+        {files.length > 0 && (
+          <ul className="rows">
+            {files.map((file, index) => (
+              <li key={file.id}>
+                <div className="job-name">
+                  <strong>{file.name}</strong>
+                  <small>{file.path}</small>
+                </div>
+                {files.length > 1 && (
+                  <>
+                    <Button
+                      variant="outline"
+                      disabled={busy || index === 0}
+                      aria-label={`Поднять файл ${file.name}`}
+                      onClick={() => {
+                        const ordered = [...files];
+                        [ordered[index - 1], ordered[index]] = [
+                          ordered[index],
+                          ordered[index - 1],
+                        ];
+                        setFiles(ordered);
+                      }}
+                    >
+                      <ArrowUp size={16} />
+                    </Button>
+                    <Button
+                      variant="outline"
+                      disabled={busy}
+                      aria-label={`Убрать файл ${file.name}`}
+                      onClick={() =>
+                        setFiles(files.filter((entry) => entry.id !== file.id))
+                      }
+                    >
+                      <X size={16} />
+                    </Button>
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
         )}
         <Button
           variant="outline"
           disabled={busy}
           onClick={() =>
             void act(async () => {
-              const selected = (await ipc.chooseRecipeInput())?.files[0];
-              if (selected) setFile(selected);
+              const selected = await (many
+                ? ipc.chooseAnyFiles()
+                : ipc.chooseRecipeInput());
+              if (!selected?.files.length) return;
+              if (selected.truncated || selected.files.length > 32)
+                throw new Error("Выберите до 32 исходных файлов.");
+              setFiles(selected.files);
             })
           }
         >
-          {file ? "Выбрать другой файл" : "Выбрать исходный файл"}
+          {many
+            ? "Выбрать исходные файлы"
+            : files.length
+              ? "Выбрать другой файл"
+              : "Выбрать исходный файл"}
         </Button>
         <div className="destination">
           <label>
@@ -500,7 +565,7 @@ export function AutomationWorkspace({
         )}
         {preview?.path && (
           <div role="status">
-            <strong>Итоговый файл</strong>
+            <strong>Результат цепочки</strong>
             <p className="path">{preview.path}</p>
             <p className="muted">
               Сохраняется результат последнего шага. Если имя уже занято,

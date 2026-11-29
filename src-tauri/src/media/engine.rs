@@ -123,12 +123,12 @@ impl Engine {
         ))
     }
 
-    fn list(&self, arg: &str) -> Result<String, Problem> {
+    fn list(&self, arg: &str, stop: &dyn Fn() -> bool) -> Result<String, Problem> {
         let (code, output) = process::run(
             &self.ffmpeg,
             &["-hide_banner".into(), arg.into()],
             &ENGINE_LIMITS,
-            &|| false,
+            stop,
         )?;
         if code == 0 {
             Ok(output)
@@ -138,11 +138,15 @@ impl Engine {
     }
 
     pub fn describe(&self) -> Result<(String, &'static str, Capabilities), Problem> {
-        let output = self.list("-version")?;
-        let (code, probe) =
-            process::run(&self.ffprobe, &["-version".into()], &PROBE_LIMITS, &|| {
-                false
-            })?;
+        self.describe_until(&|| false)
+    }
+
+    pub(crate) fn describe_until(
+        &self,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<(String, &'static str, Capabilities), Problem> {
+        let output = self.list("-version", stop)?;
+        let (code, probe) = process::run(&self.ffprobe, &["-version".into()], &PROBE_LIMITS, stop)?;
         let version = version(&output, "ffmpeg")?;
         if code != 0 || version != version_token(&probe, "ffprobe").ok_or_else(invalid_build)? {
             return Err(invalid_build());
@@ -160,13 +164,13 @@ impl Engine {
         } else {
             "LGPL v2.1+"
         };
-        let encoder_text = self.list("-encoders")?;
+        let encoder_text = self.list("-encoders", stop)?;
         let encoders = names(&encoder_text, |flags| {
             flags.starts_with(['V', 'A']) && flags.len() >= 6
         });
-        let muxer_text = self.list("-muxers")?;
+        let muxer_text = self.list("-muxers", stop)?;
         let muxers = names(&muxer_text, |flags| flags.contains('E'));
-        let filter_text = self.list("-filters")?;
+        let filter_text = self.list("-filters", stop)?;
         let filters = names(&filter_text, |_| true);
         let mut caps = Capabilities::default();
         for container in Container::ALL {

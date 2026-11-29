@@ -16,6 +16,7 @@ import {
   Sun,
 } from "lucide-react";
 import { Button } from "./components/ui/button";
+import { Card } from "./components/ui/card";
 import { Converter } from "./Converter";
 import { DataWorkspace } from "./data/Workspace";
 import { AutomationWorkspace } from "./automation/Workspace";
@@ -27,7 +28,16 @@ import { MediaWorkspace } from "./media/Workspace";
 import { ipc } from "./lib/ipc";
 import { useWorkspace, errorText } from "./lib/use-workspace";
 import { useQueue } from "./stores/queue";
-import type { Job } from "./types";
+import type { Job, SelectedFile, SelectionUpdate } from "./types";
+
+const destinations = {
+  image: "Изображения",
+  pdf: "PDF",
+  documents: "Документы",
+  media: "Видео и аудио",
+  data: "Данные",
+  unsupported: "Нет доступных операций",
+} satisfies Record<SelectedFile["category"], string>;
 
 function HistoryPage({ onRepeat }: { onRepeat: () => void }) {
   const [jobs, setJobs] = useState<Job[]>();
@@ -108,7 +118,7 @@ const pages = [
   {
     id: "home",
     label: "Главная",
-    title: "Конвертация изображений",
+    title: "Работа с файлами",
     icon: Home,
   },
   { id: "pdf", label: "PDF", title: "Работа с PDF", icon: FileText },
@@ -150,7 +160,86 @@ export function App() {
   const current = pages.find((item) => item.id === page) ?? pages[0];
   const imageOperation = operations.find((operation) => "targets" in operation);
   const dataDirections = operations.filter((operation) => "input" in operation);
-  const goHome = useCallback(() => setPage("home"), []);
+  const [intake, setIntake] = useState<SelectionUpdate>();
+  const [images, setImages] = useState<SelectionUpdate>();
+  const [incoming, setIncoming] = useState<
+    Partial<Record<"pdf" | "documents" | "media" | "data", SelectedFile[]>>
+  >({});
+  const [fileError, setFileError] = useState("");
+  const openFiles = useCallback((files: SelectedFile[], truncated = false) => {
+    const kind = files[0]?.category;
+    if (!kind || kind === "unsupported") return;
+    if (kind === "image") {
+      setImages({ files, truncated });
+      setPage("home");
+      return;
+    }
+    setIncoming((previous) => ({ ...previous, [kind]: files }));
+    if (kind === "pdf") setPdfOpened(true);
+    if (kind === "documents") setDocumentsOpened(true);
+    if (kind === "media") setMediaOpened(true);
+    if (kind === "data") setDataOpened(true);
+    setPage(kind);
+  }, []);
+  const receive = useCallback(
+    (update: SelectionUpdate) => {
+      const kind = update.files[0]?.category;
+      const limit =
+        kind === "pdf"
+          ? 32
+          : kind === "documents"
+            ? 50
+            : kind === "image"
+              ? 100
+              : 1;
+      setFileError("");
+      if (
+        !update.truncated &&
+        kind &&
+        kind !== "unsupported" &&
+        update.files.length <= limit &&
+        update.files.every((file) => file.category === kind)
+      ) {
+        setIntake(undefined);
+        openFiles(update.files);
+      } else if (update.files.length || update.truncated) {
+        setIntake(update);
+        setPage("home");
+      }
+    },
+    [openFiles],
+  );
+
+  useEffect(() => {
+    if (phase !== "ready") return;
+    let active = true;
+    const report = (reason: unknown) => {
+      if (active) setFileError(errorText(reason));
+    };
+    const drop = ipc.listenForFiles((update) => {
+      if (active) receive(update);
+    });
+    const take = () =>
+      void ipc.takeExplorerInputs().then((update) => {
+        if (active) receive(update);
+      }, report);
+    const explorer = ipc.listenForExplorer(take);
+    void drop.catch(report);
+    void explorer.then(take, report);
+    return () => {
+      active = false;
+      for (const listener of [drop, explorer])
+        void listener.then(
+          (remove) => remove(),
+          () => {},
+        );
+    };
+  }, [phase, receive]);
+
+  const pdfFiles = incoming.pdf;
+  const documentFiles = incoming.documents;
+  const mediaFile = incoming.media?.[0];
+  const dataFile = incoming.data?.[0];
 
   useEffect(() => {
     const media = matchMedia("(prefers-color-scheme: dark)");
@@ -244,6 +333,80 @@ export function App() {
           )}
           {phase === "ready" && (
             <>
+              {fileError && (
+                <p role="alert" className="notice">
+                  {fileError}
+                </p>
+              )}
+              {page === "home" && (
+                <Card className="settings-card">
+                  <h2>Перетащите файлы в окно</h2>
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      void ipc.chooseAnyFiles().then(
+                        (update) => {
+                          if (update) receive(update);
+                        },
+                        (reason) => setFileError(errorText(reason)),
+                      );
+                    }}
+                  >
+                    Добавить файлы любых типов
+                  </Button>
+                  {intake && (
+                    <>
+                      {intake.truncated && (
+                        <p role="status">Показаны первые 100 файлов.</p>
+                      )}
+                      <div className="engine-actions">
+                        {(
+                          [
+                            ["image", 100],
+                            ["pdf", 32],
+                            ["documents", 50],
+                          ] as const
+                        ).map(([kind, limit]) => {
+                          const group = intake.files.filter(
+                            (file) => file.category === kind,
+                          );
+                          return (
+                            group.length > 1 &&
+                            group.length <= limit && (
+                              <Button
+                                key={kind}
+                                variant="outline"
+                                onClick={() => openFiles(group)}
+                              >
+                                {destinations[kind]} ({group.length})
+                              </Button>
+                            )
+                          );
+                        })}
+                      </div>
+                      <ul className="rows">
+                        {intake.files.map((file) => (
+                          <li key={file.id}>
+                            <div className="job-name">
+                              <strong>{file.name}</strong>
+                              <small>{destinations[file.category]}</small>
+                            </div>
+                            {file.category !== "unsupported" && (
+                              <Button
+                                variant="outline"
+                                aria-label={`Открыть ${file.name}`}
+                                onClick={() => openFiles([file])}
+                              >
+                                Открыть
+                              </Button>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                </Card>
+              )}
               {imageOperation && (
                 <div hidden={page !== "home"}>
                   <Converter
@@ -251,7 +414,7 @@ export function App() {
                     directory={settings.directory}
                     updateSettings={setSettings}
                     onSubmit={() => setPage("queue")}
-                    onDrop={goHome}
+                    incoming={images}
                   />
                 </div>
               )}
@@ -268,6 +431,8 @@ export function App() {
               {pdfOpened && (
                 <div hidden={page !== "pdf"}>
                   <PdfWorkspace
+                    key={pdfFiles?.[0]?.id}
+                    incoming={pdfFiles}
                     directory={settings.directory}
                     updateSettings={setSettings}
                     onSubmit={() => setPage("queue")}
@@ -277,6 +442,8 @@ export function App() {
               {documentsOpened && (
                 <div hidden={page !== "documents"}>
                   <DocumentWorkspace
+                    key={documentFiles?.[0]?.id}
+                    incoming={documentFiles}
                     directory={settings.directory}
                     updateSettings={setSettings}
                     onSubmit={() => setPage("queue")}
@@ -286,6 +453,8 @@ export function App() {
               {mediaOpened && (
                 <div hidden={page !== "media"}>
                   <MediaWorkspace
+                    key={mediaFile?.id}
+                    incoming={mediaFile}
                     directory={settings.directory}
                     updateSettings={setSettings}
                     onSubmit={() => setPage("queue")}
@@ -295,6 +464,8 @@ export function App() {
               {dataOpened && (
                 <div hidden={page !== "data"}>
                   <DataWorkspace
+                    key={dataFile?.id}
+                    incoming={dataFile}
                     directions={dataDirections}
                     directory={settings.directory}
                     updateSettings={setSettings}

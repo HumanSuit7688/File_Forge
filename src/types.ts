@@ -1,3 +1,7 @@
+import type { DocumentFormat } from "./documents/ipc";
+import type { MediaAction } from "./media/ipc";
+import type { PdfAction } from "./pdf/ipc";
+
 export type Format = "png" | "jpeg" | "webp";
 export type Theme = "system" | "light" | "dark";
 
@@ -32,6 +36,7 @@ export interface SelectedFile {
   id: number;
   name: string;
   path: string;
+  category: "image" | "pdf" | "documents" | "media" | "data" | "unsupported";
 }
 
 export interface SelectionUpdate {
@@ -50,7 +55,15 @@ export type Parallelism = "sequential" | "balanced";
 export type RecipeStep =
   | { kind: "image"; options: ImageOptions }
   | { kind: "pdf"; paper: "a4" | "letter"; marginMm: number }
-  | { kind: "data"; operationId: string; delimiter: Delimiter | null };
+  | { kind: "data"; operationId: string; delimiter: Delimiter | null }
+  | { kind: "document"; source: DocumentFormat; target: DocumentFormat }
+  | { kind: "pdfaction"; action: PdfAction }
+  | {
+      kind: "media";
+      action: MediaAction;
+      startMs: number;
+      endMs: number | null;
+    };
 
 export interface Recipe {
   version: number;
@@ -66,6 +79,7 @@ export interface Preset {
 
 export interface RecipeRequest {
   input: number;
+  extraInputs?: number[];
   useSavedDirectory: boolean;
   recipe: Recipe;
 }

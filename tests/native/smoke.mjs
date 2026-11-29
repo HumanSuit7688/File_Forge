@@ -10,7 +10,7 @@ const executable = process.argv[3]
   : resolve("src-tauri", "target", mode, "fileforge.exe");
 await withFileForge(executable, [], async ({ page }) => {
   await expect(
-    page.getByRole("heading", { name: "Конвертация изображений" }),
+    page.getByRole("heading", { name: "Работа с файлами" }),
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Выбрать файлы" }),

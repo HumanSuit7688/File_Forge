@@ -26,7 +26,7 @@ interface Props {
   directory: string | null;
   updateSettings: (settings: Settings) => void;
   onSubmit: () => void;
-  onDrop: () => void;
+  incoming?: SelectionUpdate;
 }
 
 export function Converter({
@@ -34,9 +34,9 @@ export function Converter({
   directory,
   updateSettings,
   onSubmit,
-  onDrop,
+  incoming,
 }: Props) {
-  const [files, setFiles] = useState<SelectedFile[]>([]);
+  const [files, setFiles] = useState<SelectedFile[]>(incoming?.files ?? []);
   const [target, setTarget] = useState<Format>("jpeg");
   const [quality, setQuality] = useState(90);
   const [background, setBackground] = useState("#ffffff");
@@ -96,52 +96,11 @@ export function Converter({
     });
   }
 
-  useEffect(() => {
-    let active = true;
-    const listener = ipc.listenForFiles((update) => {
-      if (active) {
-        addFiles(update);
-        onDrop();
-      }
-    });
-    void listener.catch((error) => {
-      if (active) setMessage(errorText(error));
-    });
-    return () => {
-      active = false;
-      void listener.then(
-        (stop) => stop(),
-        () => {},
-      );
-    };
-  }, [onDrop]);
-
-  useEffect(() => {
-    let active = true;
-    async function receive() {
-      if (!active) return;
-      try {
-        const update = await ipc.takeExplorerInputs();
-        if (active && (update.files.length > 0 || update.truncated)) {
-          addFiles(update);
-          onDrop();
-        }
-      } catch (error) {
-        if (active) setMessage(errorText(error));
-      }
-    }
-    const listener = ipc.listenForExplorer(() => void receive());
-    void listener.then(receive, (error) => {
-      if (active) setMessage(errorText(error));
-    });
-    return () => {
-      active = false;
-      void listener.then(
-        (stop) => stop(),
-        () => {},
-      );
-    };
-  }, [onDrop]);
+  const [received, setReceived] = useState(incoming);
+  if (incoming !== received) {
+    setReceived(incoming);
+    if (incoming) addFiles(incoming);
+  }
 
   useEffect(() => {
     if (!request.inputs.length) return;
@@ -185,7 +144,7 @@ export function Converter({
           <ImagePlus size={26} />
         </span>
         <h2>Добавьте изображения</h2>
-        <p>Перетащите PNG, JPEG или WebP в окно приложения.</p>
+        <p>Форматы изображений — PNG, JPEG и WebP.</p>
         <Button
           disabled={action !== null}
           onClick={() =>

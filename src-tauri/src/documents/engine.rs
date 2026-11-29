@@ -118,11 +118,19 @@ impl Engine {
     }
 
     pub fn version(self, path: &Path) -> Result<String, Problem> {
+        self.version_until(path, &|| false)
+    }
+
+    pub(crate) fn version_until(
+        self,
+        path: &Path,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<String, Problem> {
         let limits = Limits {
             seconds: 12,
             ..self.limits()
         };
-        let (code, stdout) = process::run(path, &["--version".into()], &limits, &|| false)?;
+        let (code, stdout) = process::run(path, &["--version".into()], &limits, stop)?;
         let first = stdout.lines().next().unwrap_or_default().trim();
         if code == 0
             && first

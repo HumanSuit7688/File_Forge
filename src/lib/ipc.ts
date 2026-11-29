@@ -23,6 +23,7 @@ export const ipc = {
   operations: () => invoke<RegisteredOperation[]>("list_operations"),
   snapshot: () => invoke<Snapshot>("queue_snapshot"),
   chooseInputs: () => invoke<SelectionUpdate | null>("pick_inputs"),
+  chooseAnyFiles: () => invoke<SelectionUpdate | null>("pick_any_files"),
   chooseDirectory: () => invoke<Settings | null>("pick_directory"),
   chooseData: () => invoke<SelectionUpdate | null>("pick_data_file"),
   chooseRecipeInput: () => invoke<SelectionUpdate | null>("pick_recipe_input"),

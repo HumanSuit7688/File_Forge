@@ -165,11 +165,16 @@ pub fn preview_staged_file(
 }
 
 fn staged_name(directory: &Path, stem: &str, extension: &str, suffix: u32) -> PathBuf {
-    if suffix == 0 {
-        directory.join(format!("{stem}.{extension}"))
+    let name = if suffix == 0 {
+        stem.to_owned()
     } else {
-        directory.join(format!("{stem} ({suffix}).{extension}"))
-    }
+        format!("{stem} ({suffix})")
+    };
+    directory.join(if extension.is_empty() {
+        name
+    } else {
+        format!("{name}.{extension}")
+    })
 }
 
 fn name_limit() -> Problem {

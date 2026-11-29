@@ -44,12 +44,18 @@ function formatDuration(ms: number) {
 }
 
 interface Props {
+  incoming?: SelectedFile;
   directory: string | null;
   updateSettings: (settings: Settings) => void;
   onSubmit: () => void;
 }
 
-export function MediaWorkspace({ directory, updateSettings, onSubmit }: Props) {
+export function MediaWorkspace({
+  incoming,
+  directory,
+  updateSettings,
+  onSubmit,
+}: Props) {
   const [engine, setEngine] = useState<EngineStatus>();
   const [settings, setSettings] = useState(false);
   const [selected, setSelected] = useState<{
@@ -85,6 +91,25 @@ export function MediaWorkspace({ directory, updateSettings, onSubmit }: Props) {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!incoming) return;
+    let active = true;
+    void mediaIpc.metadata(incoming.id).then(
+      (metadata) => {
+        if (!active) return;
+        setSelected({ file: incoming, metadata });
+        setTrack(metadata.audio[0]?.index ?? null);
+        setMode(metadata.video ? "video" : "audio");
+      },
+      (reason) => {
+        if (active) setError(errorText(reason));
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [incoming]);
 
   const metadata = selected?.metadata;
   const caps = engine?.capabilities;

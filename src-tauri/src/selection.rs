@@ -1,5 +1,5 @@
 use crate::domain::{BatchRequest, Conversion, Format, Problem};
-use crate::{engines, filesystem};
+use crate::{data, documents, engines, filesystem, media};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -12,6 +12,34 @@ pub struct SelectedFile {
     pub id: u64,
     pub name: String,
     pub path: String,
+    pub category: FileCategory,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FileCategory {
+    Image,
+    Pdf,
+    Documents,
+    Media,
+    Data,
+    Unsupported,
+}
+
+fn category(path: &Path) -> FileCategory {
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match extension.as_str() {
+        "png" | "jpg" | "jpeg" | "webp" => FileCategory::Image,
+        "pdf" => FileCategory::Pdf,
+        _ if documents::Format::from_path(path).is_some() => FileCategory::Documents,
+        _ if data::Format::from_path(path).is_some() => FileCategory::Data,
+        other if media::EXTENSIONS.contains(&other) => FileCategory::Media,
+        _ => FileCategory::Unsupported,
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -47,6 +75,7 @@ impl Selection {
                         .to_string_lossy()
                         .into(),
                     path: path.to_string_lossy().into(),
+                    category: category(path),
                 }
             })
             .collect();

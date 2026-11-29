@@ -28,14 +28,24 @@ const operations = [
 ] as const;
 
 interface Props {
+  incoming?: SelectedFile[];
   directory: string | null;
   updateSettings: (settings: Settings) => void;
   onSubmit: () => void;
 }
 
-export function PdfWorkspace({ directory, updateSettings, onSubmit }: Props) {
-  const [mode, setMode] = useState<PdfAction["kind"]>("merge");
-  const [files, setFiles] = useState<SelectedFile[]>([]);
+export function PdfWorkspace({
+  incoming,
+  directory,
+  updateSettings,
+  onSubmit,
+}: Props) {
+  const [mode, setMode] = useState<PdfAction["kind"]>(
+    incoming?.length === 1 ? "compress" : "merge",
+  );
+  const [files, setFiles] = useState<SelectedFile[]>(
+    incoming?.slice(0, 32) ?? [],
+  );
   const [availability, setAvailability] = useState<PdfAvailability>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");

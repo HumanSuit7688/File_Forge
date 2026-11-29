@@ -128,6 +128,15 @@ pub fn plan(
     storage: &Storage,
     request: Request,
 ) -> Result<Vec<Plan>, Problem> {
+    plan_until(selection, storage, request, &|| false)
+}
+
+pub(crate) fn plan_until(
+    selection: &Selection,
+    storage: &Storage,
+    request: Request,
+    stop: &dyn Fn() -> bool,
+) -> Result<Vec<Plan>, Problem> {
     if request.inputs.is_empty() || request.inputs.len() > 50 {
         return Err(Problem::new(
             "document_inputs",
@@ -171,7 +180,7 @@ pub fn plan(
                 Some((_, path)) => PathBuf::clone(path),
                 None => {
                     let executable = direction.engine.locate(storage)?.0;
-                    direction.engine.version(&executable)?;
+                    direction.engine.version_until(&executable, stop)?;
                     executables.push((direction.engine, executable.clone()));
                     executable
                 }

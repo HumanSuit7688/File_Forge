@@ -3,6 +3,7 @@ use crate::{
     data, documents, engines, filesystem, media, pdf,
     queue::{Notify, Queue},
     selection::{self, Selection},
+    storage::Storage,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -38,6 +39,18 @@ pub enum Step {
         operation_id: String,
         delimiter: Option<data::Delimiter>,
     },
+    Document {
+        source: documents::Format,
+        target: documents::Format,
+    },
+    PdfAction {
+        action: pdf::Action,
+    },
+    Media {
+        action: media::Action,
+        start_ms: u64,
+        end_ms: Option<u64>,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -45,6 +58,18 @@ enum Kind {
     Image,
     Data(data::Format),
     Pdf,
+    Document(documents::Format),
+    Media,
+    Audio,
+    Folder,
+}
+
+fn document_kind(format: documents::Format) -> Kind {
+    if format == documents::Format::Pdf {
+        Kind::Pdf
+    } else {
+        Kind::Document(format)
+    }
 }
 
 impl Step {
@@ -67,6 +92,47 @@ impl Step {
                     Kind::Data(d.output),
                     d.output.extension(),
                 ))
+            }
+            Self::Document { source, target } => {
+                if !documents::DIRECTIONS
+                    .iter()
+                    .any(|d| d.source == *source && d.target == *target)
+                {
+                    return Err(documents::unsupported());
+                }
+                Ok((
+                    document_kind(*source),
+                    document_kind(*target),
+                    target.extension(),
+                ))
+            }
+            Self::PdfAction { action } => {
+                pdf::validate_action(
+                    action,
+                    if matches!(action, pdf::Action::Merge) {
+                        2
+                    } else {
+                        1
+                    },
+                )?;
+                match action {
+                    pdf::Action::Create { .. } => Ok((Kind::Image, Kind::Pdf, "pdf")),
+                    pdf::Action::Text => {
+                        Ok((Kind::Pdf, Kind::Document(documents::Format::Txt), "txt"))
+                    }
+                    pdf::Action::Split { .. } | pdf::Action::Raster { .. } => {
+                        Ok((Kind::Pdf, Kind::Folder, ""))
+                    }
+                    _ => Ok((Kind::Pdf, Kind::Pdf, "pdf")),
+                }
+            }
+            Self::Media { action, .. } => {
+                let output = if matches!(action, media::Action::Audio { .. }) {
+                    Kind::Audio
+                } else {
+                    Kind::Media
+                };
+                Ok((output, output, action.container().extension()))
             }
             _ => Err(Problem::new(
                 "recipe_parameters",
@@ -96,7 +162,13 @@ fn types(recipe: &Recipe) -> Result<(Kind, &'static str), Problem> {
     let (input, mut output, mut extension) = recipe.steps[0].types()?;
     for (index, step) in recipe.steps.iter().enumerate().skip(1) {
         let (expected, next, next_extension) = step.types()?;
-        if expected != output {
+        if matches!(
+            step,
+            Step::PdfAction {
+                action: pdf::Action::Merge
+            }
+        ) || (expected != output && !(expected == Kind::Audio && output == Kind::Media))
+        {
             return Err(Problem::new(
                 "recipe_format",
                 &format!(
@@ -124,12 +196,15 @@ pub struct Preset {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Request {
     pub input: u64,
+    #[serde(default)]
+    pub extra_inputs: Vec<u64>,
     pub use_saved_directory: bool,
     pub recipe: Recipe,
 }
 
 pub struct Plan {
     pub source: PathBuf,
+    pub extra_sources: Vec<PathBuf>,
     pub destination: PathBuf,
     pub recipe: Recipe,
     pub extension: &'static str,
@@ -141,15 +216,39 @@ fn stem(path: &Path) -> Result<&str, Problem> {
         .ok_or_else(filesystem::write_error)
 }
 
+#[cfg(test)]
 pub fn plan(source: &Path, saved: Option<&Path>, recipe: Recipe) -> Result<Plan, Problem> {
+    plan_with_inputs(source, &[], saved, recipe)
+}
+
+pub fn plan_with_inputs(
+    source: &Path,
+    extra: &[PathBuf],
+    saved: Option<&Path>,
+    recipe: Recipe,
+) -> Result<Plan, Problem> {
     let (input, extension) = types(&recipe)?;
     let source = filesystem::local_path(source)?;
     stem(&source)?;
+    if !source.is_file() {
+        return Err(Problem::new("recipe_input", "Выберите исходный файл."));
+    }
     match input {
         Kind::Image => {
             engines::inspect(&source)?;
         }
         Kind::Data(kind) if data::Format::from_path(&source) == Some(kind) && source.is_file() => {}
+        Kind::Pdf => {
+            pdf::pdf_input(&source)?;
+        }
+        Kind::Document(kind) if documents::Format::from_path(&source) == Some(kind) => {}
+        Kind::Media | Kind::Audio
+            if source
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| {
+                    media::EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str())
+                }) => {}
         _ => {
             return Err(Problem::new(
                 "recipe_input",
@@ -160,8 +259,31 @@ pub fn plan(source: &Path, saved: Option<&Path>, recipe: Recipe) -> Result<Plan,
     let destination = filesystem::directory(
         saved.unwrap_or(source.parent().ok_or_else(filesystem::write_error)?),
     )?;
+    let first_pdf = match &recipe.steps[0] {
+        Step::Pdf { paper, margin_mm } => Some(pdf::Action::Create {
+            paper: *paper,
+            margin_mm: *margin_mm,
+        }),
+        Step::PdfAction { action } => Some(action.clone()),
+        _ => None,
+    };
+    let extra_sources = match first_pdf {
+        Some(action) => pdf_step_plan(action, &source, extra, &destination)?
+            .inputs
+            .into_iter()
+            .skip(1)
+            .collect(),
+        None if extra.is_empty() => Vec::new(),
+        None => {
+            return Err(Problem::new(
+                "recipe_inputs",
+                "Для первого шага нужен один исходный файл.",
+            ))
+        }
+    };
     Ok(Plan {
         source,
+        extra_sources,
         destination,
         recipe,
         extension,
@@ -169,6 +291,46 @@ pub fn plan(source: &Path, saved: Option<&Path>, recipe: Recipe) -> Result<Plan,
 }
 
 impl Plan {
+    pub fn uses_media(&self) -> bool {
+        self.recipe
+            .steps
+            .iter()
+            .any(|step| matches!(step, Step::Media { .. }))
+    }
+
+    pub fn check_engines(&self, storage: &Storage, tools: &pdf::Tools) -> Result<(), Problem> {
+        for step in &self.recipe.steps {
+            match step {
+                Step::Document { source, target } => {
+                    let direction = documents::DIRECTIONS
+                        .iter()
+                        .find(|d| d.source == *source && d.target == *target)
+                        .ok_or_else(documents::unsupported)?;
+                    direction.engine.locate(storage)?;
+                }
+                Step::PdfAction { action } => tools.require(action)?,
+                Step::Media { .. } => {
+                    media::Engine::locate(storage)?;
+                }
+                _ => {}
+            }
+        }
+        if let Step::Media {
+            action,
+            start_ms,
+            end_ms,
+        } = &self.recipe.steps[0]
+        {
+            media::plan_recipe(
+                storage,
+                &self.source,
+                media_request(action, *start_ms, *end_ms),
+                &|| false,
+            )?;
+        }
+        Ok(())
+    }
+
     pub fn preview(&self) -> Result<PathBuf, Problem> {
         filesystem::preview_staged_file(&self.destination, stem(&self.source)?, self.extension)
     }
@@ -196,6 +358,7 @@ impl Prepared {
 
 pub fn prepare(
     tools: &pdf::Tools,
+    storage: &Storage,
     plan: &Plan,
     stop: &dyn Fn() -> bool,
 ) -> Result<Prepared, Problem> {
@@ -224,12 +387,18 @@ pub fn prepare(
         let directory = stage.path().join((index + 1).to_string());
         std::fs::create_dir(&directory).map_err(|_| filesystem::write_error())?;
         let directory = filesystem::directory(&directory)?;
-        let result = run_step(step, current, directory, tools, stop).map_err(|problem| {
-            Problem::new(
-                &problem.code,
-                &format!("Шаг {}. {}", index + 1, problem.message),
-            )
-        })?;
+        let extra = if index == 0 {
+            plan.extra_sources.as_slice()
+        } else {
+            &[]
+        };
+        let result =
+            run_step(step, current, extra, directory, tools, storage, stop).map_err(|problem| {
+                Problem::new(
+                    &problem.code,
+                    &format!("Шаг {}. {}", index + 1, problem.message),
+                )
+            })?;
         if stop() {
             return Err(cancelled());
         }
@@ -248,8 +417,10 @@ pub fn prepare(
 fn run_step(
     step: &Step,
     source: PathBuf,
+    extra: &[PathBuf],
     destination: PathBuf,
     tools: &pdf::Tools,
+    storage: &Storage,
     stop: &dyn Fn() -> bool,
 ) -> Result<Output, Problem> {
     match step {
@@ -272,14 +443,15 @@ fn run_step(
             })
         }
         Step::Pdf { paper, margin_mm } => {
-            let plan = pdf::Plan {
-                action: pdf::Action::Create {
+            let plan = pdf_step_plan(
+                pdf::Action::Create {
                     paper: *paper,
                     margin_mm: *margin_mm,
                 },
-                inputs: vec![source],
-                destination,
-            };
+                &source,
+                extra,
+                &destination,
+            )?;
             pdf::prepare(tools, &plan, stop)?.publish(&plan)
         }
         Step::Data {
@@ -294,6 +466,83 @@ fn run_step(
             };
             data::prepare(&plan, stop)?.publish(&plan)
         }
+        Step::Document {
+            source: expected,
+            target,
+        } => {
+            if documents::Format::from_path(&source) != Some(*expected) {
+                return Err(documents::unsupported());
+            }
+            let selection = Selection::default();
+            let input = selection.register(&[source]).files[0].id;
+            let request = documents::Request {
+                inputs: vec![input],
+                target: *target,
+                use_saved_directory: false,
+            };
+            let mut plan = documents::plan_until(&selection, storage, request, stop)?.remove(0);
+            plan.destination = destination;
+            documents::prepare(&plan, stop)?.publish(&plan)
+        }
+        Step::PdfAction { action } => {
+            let plan = pdf_step_plan(action.clone(), &source, extra, &destination)?;
+            pdf::prepare(tools, &plan, stop)?.publish(&plan)
+        }
+        Step::Media {
+            action,
+            start_ms,
+            end_ms,
+        } => {
+            let mut plan = media::plan_recipe(
+                storage,
+                &source,
+                media_request(action, *start_ms, *end_ms),
+                stop,
+            )?;
+            plan.destination = destination;
+            media::prepare(&plan, stop, &mut |_| {})?.publish(&plan)
+        }
+    }
+}
+
+fn pdf_step_plan(
+    action: pdf::Action,
+    source: &Path,
+    extra: &[PathBuf],
+    destination: &Path,
+) -> Result<pdf::Plan, Problem> {
+    if extra.len() >= pdf::MAX_INPUTS {
+        return Err(Problem::new("pdf_inputs", "Выберите до 32 файлов."));
+    }
+    let selection = Selection::default();
+    let paths = std::iter::once(source.to_path_buf())
+        .chain(extra.iter().cloned())
+        .collect::<Vec<_>>();
+    let inputs = selection
+        .register(&paths)
+        .files
+        .into_iter()
+        .map(|file| file.id)
+        .collect();
+    pdf::plan(
+        &selection,
+        pdf::Request {
+            inputs,
+            use_saved_directory: true,
+            action,
+        },
+        Some(destination),
+    )
+}
+
+fn media_request(action: &media::Action, start_ms: u64, end_ms: Option<u64>) -> media::Request {
+    media::Request {
+        input: 0,
+        action: action.clone(),
+        audio_track: None,
+        start_ms,
+        end_ms,
+        use_saved_directory: false,
     }
 }
 
@@ -457,9 +706,11 @@ impl Replay {
                 plan.destination = directory;
                 queue.submit_data(plan, notify)
             }
-            ReplayAction::Chain { recipe } => {
-                queue.submit_recipe(tools, plan(one()?, Some(&directory), recipe)?, notify)
-            }
+            ReplayAction::Chain { recipe } => queue.submit_recipe(
+                tools,
+                plan_with_inputs(&paths[0], &paths[1..], Some(&directory), recipe)?,
+                notify,
+            ),
         }
     }
 }

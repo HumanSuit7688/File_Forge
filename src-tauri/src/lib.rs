@@ -66,14 +66,25 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
-                let update = window.state::<AppState>().selection.register(paths);
-                let _ = window.emit("inputs-dropped", update);
+                let selection = window.state::<AppState>().selection.clone();
+                let paths = paths.clone();
+                let window = window.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    let mut update = selection.register(&paths);
+                    for (file, path) in update.files.iter_mut().zip(&paths) {
+                        if !filesystem::local_path(path).is_ok_and(|path| path.is_file()) {
+                            file.category = selection::FileCategory::Unsupported;
+                        }
+                    }
+                    let _ = window.emit("inputs-dropped", update);
+                });
             }
         })
         .invoke_handler(tauri::generate_handler![
             commands::list_operations,
             commands::queue_snapshot,
             commands::pick_inputs,
+            commands::pick_any_files,
             commands::pick_directory,
             commands::preview_batch,
             commands::submit_batch,

@@ -179,7 +179,7 @@ async function mediaLoad(page, pid, ffmpeg) {
   const navigationStarted = performance.now();
   await navigate(page, "Главная");
   await expect(
-    page.getByRole("heading", { name: "Конвертация изображений" }),
+    page.getByRole("heading", { name: "Работа с файлами" }),
   ).toBeVisible();
   const ui = Math.round(performance.now() - navigationStarted);
   const sampled = await run(
