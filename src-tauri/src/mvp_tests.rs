@@ -51,6 +51,51 @@ async fn wait(queue: &Queue) -> Snapshot {
     .unwrap()
 }
 
+#[cfg(windows)]
+#[tokio::test]
+async fn locked_input_does_not_block_other_files_with_long_windows_paths() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let dir = crate::filesystem::directory(root.path()).unwrap();
+    let long = (0..5).fold(dir.clone(), |path, i| {
+        path.join(format!("Папка {i} {}", "с пробелами ".repeat(5).trim_end()))
+    });
+    fs::create_dir_all(&long).unwrap();
+    assert!(long.to_string_lossy().encode_utf16().count() > 260);
+    let locked = long.join("Занятый файл.png");
+    let normal = long.join("Доступный файл.png");
+    fixture(&locked, ImageFormat::Png);
+    fixture(&normal, ImageFormat::Png);
+    let original = fs::read(&locked).unwrap();
+    let selection = Selection::default();
+    let request = request(
+        &selection,
+        &[locked.clone(), normal],
+        Format::Jpeg,
+        Conflict::Suffix,
+    );
+    let (preview, plans) = build_plan(&selection, &request, Some(&long)).unwrap();
+    assert_eq!(preview.compatible, 2);
+
+    let guard = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&locked)
+        .unwrap();
+    let queue = Queue::new(Storage::open(&dir.join("release-check.sqlite3")).unwrap());
+    queue.submit(plans, Arc::new(|_| {})).unwrap();
+    let snapshot = wait(&queue).await;
+    assert_eq!(snapshot.jobs[0].status, Status::Failed);
+    assert!(snapshot.jobs[0].output.is_none());
+    assert!(!long.join("Занятый файл.jpg").exists());
+    assert_eq!(snapshot.jobs[1].status, Status::Succeeded);
+    let output = snapshot.jobs[1].output.as_ref().unwrap();
+    assert_eq!(image::open(&output.path).unwrap().dimensions(), (24, 16));
+    drop(guard);
+    assert_eq!(fs::read(locked).unwrap(), original);
+}
+
 #[tokio::test]
 async fn converts_twenty_cyrillic_paths_and_isolates_corruption() {
     let root = tempfile::tempdir().unwrap();

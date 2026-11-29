@@ -1,6 +1,6 @@
 {
   "name": "fileforge",
-  "version": "0.6.0",
+  "version": "1.0.0-rc.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,7 +9,7 @@
     "tauri": "tauri",
     "test": "vitest run",
     "lint": "eslint .",
-    "format:check": "prettier --check src tests *.ts *.js index.html",
+    "format:check": "prettier --check src tests scripts/*.mjs *.ts *.js index.html",
     "test:e2e": "playwright test"
   },
   "dependencies": {

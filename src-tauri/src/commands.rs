@@ -2,11 +2,11 @@ use crate::domain::{BatchRequest, Job, Operation, Problem, Snapshot};
 use crate::queue::{Notify, Queue};
 use crate::selection::{self, Preview, Selection, SelectionUpdate};
 use crate::storage::{Parallelism, Settings};
-use crate::{automation, data, documents, engines, explorer, filesystem, media, pdf};
+use crate::{automation, data, documents, engines, explorer, filesystem, licenses, media, pdf};
 use serde::Serialize;
 use std::path::Path;
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, State, Window};
+use tauri::{AppHandle, Emitter, Manager, State, Window};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::oneshot;
@@ -35,6 +35,24 @@ fn notify(app: AppHandle) -> Notify {
             tracing::warn!(%error, "queue notification failed");
         }
     })
+}
+
+#[tauri::command]
+pub async fn licenses(app: AppHandle) -> Result<Vec<licenses::Summary>, Problem> {
+    let root = app
+        .path()
+        .resource_dir()
+        .map_err(|_| crate::startup_error())?;
+    blocking(move || Ok(licenses::list(&root))).await
+}
+
+#[tauri::command]
+pub async fn license_text(id: licenses::Notice, app: AppHandle) -> Result<String, Problem> {
+    let root = app
+        .path()
+        .resource_dir()
+        .map_err(|_| crate::startup_error())?;
+    blocking(move || licenses::text(&root, id)).await
 }
 
 #[derive(Serialize)]

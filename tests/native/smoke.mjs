@@ -1,81 +1,14 @@
 // Run against a built Windows executable with its bundled frontend.
-import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:net";
-import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
-import { chromium, expect } from "@playwright/test";
-
+import { resolve } from "node:path";
+import { expect } from "@playwright/test";
+import { withFileForge } from "./session.mjs";
 const mode = process.argv[2];
 if (!["debug", "release"].includes(mode))
   throw Error("Specify debug or release");
 const executable = process.argv[3]
   ? resolve(process.argv[3])
   : resolve("src-tauri", "target", mode, "fileforge.exe");
-const requestedPort = Number(process.env.FILEFORGE_SMOKE_PORT ?? 0);
-if (
-  !Number.isInteger(requestedPort) ||
-  requestedPort < 0 ||
-  requestedPort > 65535
-)
-  throw Error("Invalid FILEFORGE_SMOKE_PORT");
-const profile = await mkdtemp(join(tmpdir(), "fileforge-smoke-"));
-if (
-  dirname(resolve(profile)) !== resolve(tmpdir()) ||
-  !basename(profile).startsWith("fileforge-smoke-")
-)
-  throw Error("Unexpected smoke profile path");
-const portProbe = createServer();
-await new Promise((ok, fail) =>
-  portProbe.once("error", fail).listen(requestedPort, "127.0.0.1", ok),
-);
-const port = portProbe.address().port;
-await new Promise((ok) => portProbe.close(ok));
-const endpoint = "http://127.0.0.1:" + port;
-const { SystemRoot: windows } = process.env;
-const appEnv = Object.fromEntries(
-  Object.entries(process.env).filter(([key]) => key.toLowerCase() !== "path"),
-);
-const child = spawn(executable, [], {
-  windowsHide: true,
-  env: {
-    ...appEnv,
-    Path: [join(windows, "System32"), windows].join(";"),
-    WEBVIEW2_USER_DATA_FOLDER: profile,
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=" + port,
-  },
-});
-const exited = new Promise((resolveExit) => {
-  child.once("error", (error) => resolveExit(error.message));
-  child.once("exit", (code) => resolveExit("Exit code " + code));
-});
-let browser;
-try {
-  await Promise.race([
-    expect
-      .poll(
-        async () => {
-          try {
-            const response = await fetch(endpoint + "/json/version", {
-              signal: AbortSignal.timeout(2000),
-            });
-            await response.body?.cancel();
-            return response.status;
-          } catch {
-            return 0;
-          }
-        },
-        { timeout: 30000 },
-      )
-      .toBe(200),
-    exited.then((reason) => {
-      throw Error("FileForge exited before WebView2 started: " + reason);
-    }),
-  ]);
-  browser = await chromium.connectOverCDP(endpoint);
-  const context = browser.contexts()[0];
-  const page = context.pages()[0] ?? (await context.waitForEvent("page"));
+await withFileForge(executable, [], async ({ page }) => {
   await expect(
     page.getByRole("heading", { name: "Конвертация изображений" }),
   ).toBeVisible();
@@ -140,6 +73,21 @@ try {
   ).toBeEnabled();
   await page.getByRole("button", { name: "Настройки", exact: true }).click();
   await expect(page.getByLabel("Режим обработки")).toBeVisible();
+  await page
+    .getByRole("button", { name: "Лицензии сторонних компонентов" })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Лицензии сторонних компонентов" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Библиотеки FileForge", { exact: true }),
+  ).toBeVisible();
+  if (process.env.FILEFORGE_EXPECT_PDF === "1") {
+    await page.getByRole("button", { name: "Лицензия: qpdf 12.4.2" }).click();
+    await expect(page.getByLabel("Текст лицензии: qpdf 12.4.2")).toContainText(
+      "Apache License",
+    );
+  }
   await page.getByRole("button", { name: "Очередь", exact: true }).click();
   await expect(page.getByText("Очередь пуста")).toBeVisible();
   await page.getByRole("button", { name: "История", exact: true }).click();
@@ -149,14 +97,4 @@ try {
   await expect(page.getByText("Загружаем историю…")).toHaveCount(0);
   await expect(page.getByRole("alert")).toHaveCount(0);
   console.log("Windows native smoke passed (" + mode + ")");
-} finally {
-  if (browser) await browser.close();
-  if (child.exitCode === null) child.kill();
-  await Promise.race([exited, delay(3000)]);
-  await rm(profile, {
-    recursive: true,
-    force: true,
-    maxRetries: 10,
-    retryDelay: 300,
-  });
-}
+});

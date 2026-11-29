@@ -1236,7 +1236,7 @@ dependencies = [
 
 [[package]]
 name = "fileforge"
-version = "0.6.0"
+version = "1.0.0-rc.1"
 dependencies = [
  "base64 0.22.1",
  "csv",

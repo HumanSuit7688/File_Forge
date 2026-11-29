@@ -6,6 +6,7 @@ mod domain;
 mod engines;
 mod explorer;
 mod filesystem;
+mod licenses;
 mod media;
 #[cfg(test)]
 mod mvp_tests;
@@ -109,7 +110,9 @@ pub fn run() {
             commands::save_preset,
             commands::remove_preset,
             commands::repeat_job,
-            commands::set_parallelism
+            commands::set_parallelism,
+            commands::licenses,
+            commands::license_text
         ])
         .run(tauri::generate_context!())
         .expect("failed to run FileForge");

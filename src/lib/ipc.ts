@@ -18,6 +18,8 @@ import type {
 
 export const ipc = {
   available: isTauri,
+  licenses: () => invoke<LicenseSummary[]>("licenses"),
+  licenseText: (id: LicenseId) => invoke<string>("license_text", { id }),
   operations: () => invoke<RegisteredOperation[]>("list_operations"),
   snapshot: () => invoke<Snapshot>("queue_snapshot"),
   chooseInputs: () => invoke<SelectionUpdate | null>("pick_inputs"),
@@ -57,3 +59,11 @@ export const ipc = {
       receive(event.payload),
     ),
 };
+
+type LicenseId = "application" | "qpdf" | "pdfium";
+
+export interface LicenseSummary {
+  id: LicenseId;
+  title: string;
+  available: boolean;
+}

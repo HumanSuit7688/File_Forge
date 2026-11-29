@@ -4,6 +4,7 @@ import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { ipc } from "../lib/ipc";
 import { errorText } from "../lib/use-workspace";
+import { Licenses } from "./Licenses";
 import type { Parallelism, Settings } from "../types";
 
 export function SettingsPage({
@@ -15,6 +16,7 @@ export function SettingsPage({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [showLicenses, setShowLicenses] = useState(false);
 
   async function save(action: () => Promise<Settings | null>) {
     setBusy(true);
@@ -28,6 +30,8 @@ export function SettingsPage({
       setBusy(false);
     }
   }
+
+  if (showLicenses) return <Licenses back={() => setShowLicenses(false)} />;
 
   return (
     <div className="converter">
@@ -66,6 +70,12 @@ export function SettingsPage({
           onClick={() => void save(ipc.chooseDirectory)}
         >
           <FolderOpen size={16} /> Выбрать папку
+        </Button>
+      </Card>
+      <Card className="settings-card">
+        <h2>О FileForge</h2>
+        <Button variant="outline" onClick={() => setShowLicenses(true)}>
+          Лицензии сторонних компонентов
         </Button>
       </Card>
     </div>
