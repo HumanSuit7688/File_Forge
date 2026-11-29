@@ -1,0 +1,379 @@
+mod structured;
+mod table;
+#[cfg(test)]
+mod tests;
+
+use crate::{
+    domain::{Output, Problem},
+    filesystem,
+    selection::Selection,
+    storage::Storage,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    fs::{self, File},
+    io::{self, BufWriter, Read, Write},
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+use table::Table;
+
+const MAX_INPUT: u64 = 4 * 1024 * 1024;
+const MAX_RESULT: u64 = 16 * 1024 * 1024;
+pub const EXTENSIONS: &[&str] = &["csv", "json", "yaml", "yml"];
+
+#[derive(Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Format {
+    Csv,
+    Json,
+    Yaml,
+}
+
+impl Format {
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Csv => "csv",
+            Self::Json => "json",
+            Self::Yaml => "yaml",
+        }
+    }
+
+    fn from_path(path: &Path) -> Option<Self> {
+        match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+            "csv" => Some(Self::Csv),
+            "json" => Some(Self::Json),
+            "yaml" | "yml" => Some(Self::Yaml),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Direction {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub engine_id: &'static str,
+    pub input: Format,
+    pub output: Format,
+}
+
+pub const DIRECTIONS: &[Direction] = &[
+    Direction {
+        id: "data.csv-to-json",
+        title: "CSV → JSON",
+        engine_id: "rust.csv",
+        input: Format::Csv,
+        output: Format::Json,
+    },
+    Direction {
+        id: "data.json-to-csv",
+        title: "JSON → CSV",
+        engine_id: "rust.csv",
+        input: Format::Json,
+        output: Format::Csv,
+    },
+    Direction {
+        id: "data.json-to-yaml",
+        title: "JSON → YAML",
+        engine_id: "rust.yaml",
+        input: Format::Json,
+        output: Format::Yaml,
+    },
+    Direction {
+        id: "data.yaml-to-json",
+        title: "YAML → JSON",
+        engine_id: "rust.yaml",
+        input: Format::Yaml,
+        output: Format::Json,
+    },
+];
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Delimiter {
+    Comma,
+    Semicolon,
+    Tab,
+}
+
+impl Delimiter {
+    fn byte(self) -> u8 {
+        match self {
+            Self::Comma => b',',
+            Self::Semicolon => b';',
+            Self::Tab => b'\t',
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Request {
+    operation_id: String,
+    input: u64,
+    delimiter: Option<Delimiter>,
+    use_saved_directory: bool,
+}
+
+pub struct Plan {
+    pub source: PathBuf,
+    pub direction: Direction,
+    destination: PathBuf,
+    delimiter: Option<Delimiter>,
+}
+
+pub fn plan(selection: &Selection, storage: &Storage, request: Request) -> Result<Plan, Problem> {
+    let direction = DIRECTIONS
+        .iter()
+        .copied()
+        .find(|item| item.id == request.operation_id)
+        .ok_or_else(|| {
+            Problem::new(
+                "data_direction",
+                "Выберите поддерживаемое направление преобразования.",
+            )
+        })?;
+    let csv = direction.input == Format::Csv || direction.output == Format::Csv;
+    if csv != request.delimiter.is_some() {
+        return Err(Problem::new(
+            "data_delimiter",
+            "Укажите разделитель для преобразования CSV.",
+        ));
+    }
+    let source = selection
+        .paths(&[request.input])?
+        .pop()
+        .and_then(|(_, path)| path)
+        .ok_or_else(|| Problem::new("expired_selection", "Добавьте файл заново."))?;
+    let source = filesystem::local_path(&source)?;
+    if Format::from_path(&source) != Some(direction.input) {
+        return Err(Problem::new(
+            "data_format",
+            "Расширение файла не подходит для выбранного направления.",
+        ));
+    }
+    let destination = if request.use_saved_directory {
+        let directory = storage
+            .settings()?
+            .directory
+            .ok_or_else(|| Problem::new("missing_directory", "Выберите папку результата."))?;
+        filesystem::directory(&directory)?
+    } else {
+        source
+            .parent()
+            .ok_or_else(filesystem::write_error)?
+            .to_path_buf()
+    };
+    Ok(Plan {
+        source,
+        destination,
+        direction,
+        delimiter: request.delimiter,
+    })
+}
+
+pub struct Prepared {
+    _directory: tempfile::TempDir,
+    file: PathBuf,
+    bytes: u64,
+}
+
+impl Prepared {
+    pub fn publish(self, plan: &Plan) -> Result<Output, Problem> {
+        let stem = plan
+            .source
+            .file_stem()
+            .ok_or_else(filesystem::write_error)?
+            .to_string_lossy();
+        let path = filesystem::publish_staged_file(
+            &self.file,
+            &plan.destination,
+            &stem,
+            plan.direction.output.extension(),
+        )?;
+        Ok(Output {
+            path,
+            bytes: self.bytes,
+        })
+    }
+}
+
+struct Control<'a> {
+    stop: &'a dyn Fn() -> bool,
+    deadline: Instant,
+}
+
+impl Control<'_> {
+    fn check(&self) -> Result<(), Problem> {
+        if (self.stop)() {
+            return Err(Problem::new("cancelled", "Преобразование отменено."));
+        }
+        if Instant::now() >= self.deadline {
+            return Err(Problem::new(
+                "data_timeout",
+                "Превышено время обработки файла данных.",
+            ));
+        }
+        Ok(())
+    }
+}
+
+struct BoundedWriter<'a> {
+    file: File,
+    remaining: u64,
+    control: &'a Control<'a>,
+}
+
+impl Write for BoundedWriter<'_> {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        self.control.check().map_err(|_| io::ErrorKind::Other)?;
+        if buffer.len() as u64 > self.remaining {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        let written = self.file.write(buffer)?;
+        self.remaining -= written as u64;
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Contents {
+    Structured(Value),
+    Rows(Table),
+}
+
+fn parse(
+    text: &str,
+    format: Format,
+    delimiter: Option<Delimiter>,
+    control: &Control<'_>,
+) -> Result<Contents, Problem> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    if text.trim().is_empty() && format != Format::Csv {
+        return Err(Problem::new("data_empty", "Файл данных пуст."));
+    }
+    match format {
+        Format::Csv => Table::read(text, delimiter.unwrap().byte(), control).map(Contents::Rows),
+        Format::Json => structured::from_json(text).map(Contents::Structured),
+        Format::Yaml => structured::from_yaml(text).map(Contents::Structured),
+    }
+}
+
+fn load(path: &Path, limit: u64) -> Result<String, Problem> {
+    let read_error = || {
+        Problem::new(
+            "data_read",
+            "Не удалось прочитать файл. Проверьте права доступа.",
+        )
+    };
+    let file = File::open(path).map_err(|_| read_error())?;
+    let meta = file.metadata().map_err(|_| read_error())?;
+    if !meta.is_file() || meta.len() > limit {
+        return Err(size_limit());
+    }
+    let mut bytes = Vec::new();
+    file.take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| read_error())?;
+    if bytes.len() as u64 > limit {
+        return Err(size_limit());
+    }
+    String::from_utf8(bytes)
+        .map_err(|_| Problem::new("data_encoding", "Сохраните файл в кодировке UTF-8."))
+}
+
+fn size_limit() -> Problem {
+    Problem::new(
+        "data_size",
+        "Поддерживаются входные файлы до 4 МиБ и результаты до 16 МиБ.",
+    )
+}
+
+pub fn prepare(plan: &Plan, stop: &dyn Fn() -> bool) -> Result<Prepared, Problem> {
+    let control = Control {
+        stop,
+        deadline: Instant::now() + Duration::from_secs(20),
+    };
+    control.check()?;
+    if filesystem::local_path(&plan.source)? != plan.source
+        || filesystem::directory(&plan.destination)? != plan.destination
+    {
+        return Err(Problem::new(
+            "data_path",
+            "Расположение исходного файла или папки изменилось.",
+        ));
+    }
+    let input = load(&plan.source, MAX_INPUT)?;
+    let input_contents = parse(&input, plan.direction.input, plan.delimiter, &control)?;
+    let target = plan.direction.output;
+    let expected = match input_contents {
+        Contents::Rows(table) => Contents::Structured(table.into_json(&control)?),
+        Contents::Structured(value) if target == Format::Csv => {
+            Contents::Rows(Table::from_json(value, &control)?)
+        }
+        Contents::Structured(value) => Contents::Structured(value),
+    };
+    control.check()?;
+    let stage = tempfile::Builder::new()
+        .prefix(".fileforge-data-")
+        .tempdir_in(&plan.destination)
+        .map_err(|_| filesystem::write_error())?;
+    let file = stage.path().join(format!("result.{}", target.extension()));
+    let mut out = BufWriter::new(BoundedWriter {
+        file: File::create_new(&file).map_err(|_| filesystem::write_error())?,
+        remaining: MAX_RESULT,
+        control: &control,
+    });
+    let written = match &expected {
+        Contents::Rows(table) => table.write(&mut out, plan.delimiter.unwrap().byte()),
+        Contents::Structured(value) if target == Format::Yaml => {
+            structured::write_yaml(&mut out, value)
+        }
+        Contents::Structured(value) => {
+            serde_json::to_writer_pretty(&mut out, value).map_err(|error| {
+                io::Error::new(
+                    error.io_error_kind().unwrap_or(io::ErrorKind::InvalidData),
+                    error,
+                )
+            })
+        }
+    };
+    let written = written.and_then(|_| out.flush());
+    control.check()?;
+    written.map_err(|error| {
+        if error.kind() == io::ErrorKind::FileTooLarge {
+            size_limit()
+        } else {
+            filesystem::write_error()
+        }
+    })?;
+    out.get_ref()
+        .file
+        .sync_all()
+        .map_err(|_| filesystem::write_error())?;
+    drop(out);
+    let result = load(&file, MAX_RESULT)?;
+    let actual = parse(&result, target, plan.delimiter, &control);
+    control.check()?;
+    if actual.ok().as_ref() != Some(&expected) {
+        return Err(Problem::new(
+            "data_verification",
+            "Повторное чтение результата показало потерю данных. Файл не сохранён.",
+        ));
+    }
+    let bytes = fs::metadata(&file)
+        .map_err(|_| filesystem::write_error())?
+        .len();
+    Ok(Prepared {
+        _directory: stage,
+        file,
+        bytes,
+    })
+}

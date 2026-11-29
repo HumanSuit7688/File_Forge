@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ipc } from "./ipc";
 import { useQueue } from "../stores/queue";
-import type { Operation, Settings } from "../types";
+import type { RegisteredOperation, Settings } from "../types";
 
 export function errorText(error: unknown) {
   if (
@@ -15,7 +15,7 @@ export function errorText(error: unknown) {
 }
 
 export function useWorkspace() {
-  const [operations, setOperations] = useState<Operation[]>([]);
+  const [operations, setOperations] = useState<RegisteredOperation[]>([]);
   const [settings, setSettings] = useState<Settings>({
     theme: null,
     directory: null,

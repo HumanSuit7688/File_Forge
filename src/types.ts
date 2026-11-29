@@ -8,6 +8,26 @@ export interface Operation {
   targets: Format[];
 }
 
+export type DataFormat = "csv" | "json" | "yaml";
+export type Delimiter = "comma" | "semicolon" | "tab";
+
+export interface DataDirection {
+  id: string;
+  title: string;
+  engineId: string;
+  input: DataFormat;
+  output: DataFormat;
+}
+
+export type RegisteredOperation = Operation | DataDirection;
+
+export interface DataRequest {
+  operationId: string;
+  input: number;
+  delimiter: Delimiter | null;
+  useSavedDirectory: boolean;
+}
+
 export interface SelectedFile {
   id: number;
   name: string;

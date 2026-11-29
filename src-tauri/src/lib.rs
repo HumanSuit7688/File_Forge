@@ -1,4 +1,5 @@
 mod commands;
+mod data;
 mod documents;
 mod domain;
 mod engines;
@@ -76,7 +77,9 @@ pub fn run() {
             commands::pick_media_engine,
             commands::reset_media_engine,
             commands::open_media_engine_site,
-            commands::submit_media
+            commands::submit_media,
+            commands::pick_data_file,
+            commands::submit_data
         ])
         .run(tauri::generate_context!())
         .expect("failed to run FileForge");

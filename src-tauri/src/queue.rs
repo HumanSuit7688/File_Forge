@@ -1,5 +1,5 @@
 use crate::domain::{now_ms, Conversion, Job, Output, Problem, Snapshot, Status};
-use crate::{documents, engines, filesystem, media, pdf, storage::Storage};
+use crate::{data, documents, engines, filesystem, media, pdf, storage::Storage};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -19,6 +19,7 @@ enum Work {
     Pdf(Arc<pdf::Tools>, pdf::Plan),
     Document(documents::Plan),
     Media(media::Plan),
+    Data(data::Plan),
 }
 
 enum Staged {
@@ -26,6 +27,7 @@ enum Staged {
     Pdf(pdf::Prepared),
     Document(documents::Prepared),
     Media(media::Prepared),
+    Data(data::Prepared),
 }
 
 #[derive(Clone)]
@@ -147,6 +149,19 @@ impl Queue {
         );
         let job = external_job(plan.request.action.id(), "ffmpeg", name);
         self.enqueue(vec![job], vec![Work::Media(plan)], notify)
+    }
+
+    pub fn submit_data(&self, plan: data::Plan, notify: Notify) -> Result<i64, Problem> {
+        let name = format!(
+            "{} → {}",
+            plan.source
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy(),
+            plan.direction.output.extension().to_ascii_uppercase(),
+        );
+        let job = external_job(plan.direction.id, plan.direction.engine_id, name);
+        self.enqueue(vec![job], vec![Work::Data(plan)], notify)
     }
 
     fn enqueue(&self, mut jobs: Vec<Job>, work: Vec<Work>, notify: Notify) -> Result<i64, Problem> {
@@ -284,6 +299,9 @@ impl Queue {
                 Work::Document(plan) => {
                     documents::prepare(plan, &cancelled).map(|stage| Some(Staged::Document(stage)))
                 }
+                Work::Data(plan) => {
+                    data::prepare(plan, &cancelled).map(|stage| Some(Staged::Data(stage)))
+                }
                 Work::Media(plan) => media::prepare(plan, &cancelled, &mut |percent| {
                     let snapshot = {
                         let mut state = self.state.lock().unwrap();
@@ -328,6 +346,9 @@ impl Queue {
                             stage.publish(plan).map(Some)
                         }
                         (Some(Staged::Media(stage)), Work::Media(plan)) => {
+                            stage.publish(plan).map(Some)
+                        }
+                        (Some(Staged::Data(stage)), Work::Data(plan)) => {
                             stage.publish(plan).map(Some)
                         }
                         (None, _) => Ok(None),

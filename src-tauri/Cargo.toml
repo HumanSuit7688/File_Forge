@@ -1,6 +1,6 @@
 [package]
 name = "fileforge"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 publish = false
 build = "build.rs"
@@ -11,7 +11,9 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }
+csv = "1.4"
+serde-saphyr = { version = "2.2", default-features = false, features = ["deserialize", "serialize"] }
 tokio = { version = "1", features = ["sync", "rt", "macros", "time"] }
 tracing = "0.1"
 tracing-subscriber = "0.3"

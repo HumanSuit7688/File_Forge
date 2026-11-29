@@ -2,7 +2,8 @@ use crate::domain::{BatchRequest, Job, Operation, Problem, Snapshot};
 use crate::queue::{Notify, Queue};
 use crate::selection::{self, Preview, Selection, SelectionUpdate};
 use crate::storage::Settings;
-use crate::{documents, engines, filesystem, media, pdf};
+use crate::{data, documents, engines, filesystem, media, pdf};
+use serde::Serialize;
 use std::path::Path;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, State, Window};
@@ -35,9 +36,61 @@ fn notify(app: AppHandle) -> Notify {
     })
 }
 
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum RegisteredOperation {
+    Image(Operation),
+    Data(data::Direction),
+}
+
 #[tauri::command]
-pub fn list_operations() -> [Operation; 1] {
+pub fn list_operations() -> Vec<RegisteredOperation> {
     engines::operations()
+        .into_iter()
+        .map(RegisteredOperation::Image)
+        .chain(
+            data::DIRECTIONS
+                .iter()
+                .copied()
+                .map(RegisteredOperation::Data),
+        )
+        .collect()
+}
+
+#[tauri::command]
+pub async fn pick_data_file(
+    window: Window,
+    state: State<'_, AppState>,
+) -> Result<Option<SelectionUpdate>, Problem> {
+    let (reply, result) = oneshot::channel();
+    window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .add_filter("Данные", data::EXTENSIONS)
+        .pick_file(move |path| {
+            let _ = reply.send(path);
+        });
+    let Some(path) = result.await.map_err(|_| dialog_error())? else {
+        return Ok(None);
+    };
+    let path = path.into_path().map_err(|_| dialog_error())?;
+    Ok(Some(state.selection.register(&[path])))
+}
+
+#[tauri::command]
+pub async fn submit_data(
+    request: data::Request,
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> Result<i64, Problem> {
+    let queue = state.queue.clone()?;
+    let selection = state.selection.clone();
+    blocking(move || {
+        let plan = data::plan(&selection, &queue.storage, request)?;
+        queue.submit_data(plan, notify(app))
+    })
+    .await
 }
 
 #[tauri::command]

@@ -2,9 +2,10 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
   BatchRequest,
+  DataRequest,
   Job,
-  Operation,
   Preview,
+  RegisteredOperation,
   SelectionUpdate,
   Settings,
   Snapshot,
@@ -13,10 +14,13 @@ import type {
 
 export const ipc = {
   available: isTauri,
-  operations: () => invoke<Operation[]>("list_operations"),
+  operations: () => invoke<RegisteredOperation[]>("list_operations"),
   snapshot: () => invoke<Snapshot>("queue_snapshot"),
   chooseInputs: () => invoke<SelectionUpdate | null>("pick_inputs"),
   chooseDirectory: () => invoke<Settings | null>("pick_directory"),
+  chooseData: () => invoke<SelectionUpdate | null>("pick_data_file"),
+  submitData: (request: DataRequest) =>
+    invoke<number>("submit_data", { request }),
   preview: (request: BatchRequest) =>
     invoke<Preview>("preview_batch", { request }),
   submit: (request: BatchRequest) =>

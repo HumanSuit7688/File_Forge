@@ -87,6 +87,10 @@ try {
   );
   expect(operations.map((operation) => operation.id)).toEqual([
     "image.convert",
+    "data.csv-to-json",
+    "data.json-to-csv",
+    "data.json-to-yaml",
+    "data.yaml-to-json",
   ]);
   await page.getByRole("button", { name: "PDF", exact: true }).click();
   await expect(
@@ -118,6 +122,13 @@ try {
   await expect(
     page.getByRole("button", { name: "Указать путь", exact: true }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "Данные", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Конвертация данных" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Выбрать файл данных" }),
+  ).toBeEnabled();
   await page.getByRole("button", { name: "Очередь", exact: true }).click();
   await expect(page.getByText("Очередь пуста")).toBeVisible();
   await page.getByRole("button", { name: "История", exact: true }).click();

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  Braces,
   ChevronRight,
   CircleAlert,
   FileStack,
@@ -14,6 +15,7 @@ import {
 } from "lucide-react";
 import { Button } from "./components/ui/button";
 import { Converter } from "./Converter";
+import { DataWorkspace } from "./data/Workspace";
 import { Jobs } from "./Jobs";
 import { PdfWorkspace } from "./pdf/PdfWorkspace";
 import { DocumentWorkspace } from "./documents/Workspace";
@@ -113,6 +115,7 @@ const pages = [
     icon: Files,
   },
   { id: "media", label: "Видео и аудио", title: "Видео и аудио", icon: Film },
+  { id: "data", label: "Данные", title: "Конвертация данных", icon: Braces },
   { id: "queue", label: "Очередь", title: "Очередь задач", icon: ListOrdered },
   { id: "history", label: "История", title: "История", icon: History },
 ] as const;
@@ -122,6 +125,7 @@ export function App() {
   const [pdfOpened, setPdfOpened] = useState(false);
   const [documentsOpened, setDocumentsOpened] = useState(false);
   const [mediaOpened, setMediaOpened] = useState(false);
+  const [dataOpened, setDataOpened] = useState(false);
   const [systemDark, setSystemDark] = useState(
     () => matchMedia("(prefers-color-scheme: dark)").matches,
   );
@@ -132,6 +136,7 @@ export function App() {
   const dark =
     settings.theme === "dark" || (settings.theme !== "light" && systemDark);
   const current = pages.find((item) => item.id === page) ?? pages[0];
+  const imageOperation = operations.find((operation) => "targets" in operation);
   const goHome = useCallback(() => setPage("home"), []);
 
   useEffect(() => {
@@ -173,6 +178,7 @@ export function App() {
                 if (item.id === "pdf") setPdfOpened(true);
                 if (item.id === "documents") setDocumentsOpened(true);
                 if (item.id === "media") setMediaOpened(true);
+                if (item.id === "data") setDataOpened(true);
                 setPage(item.id);
               }}
             >
@@ -186,7 +192,7 @@ export function App() {
             {dark ? <Sun /> : <Moon />}
             {dark ? "Светлая тема" : "Тёмная тема"}
           </button>
-          <small>FileForge · 0.4.0</small>
+          <small>FileForge · 0.5.0</small>
         </div>
       </aside>
       <div className="workspace">
@@ -221,10 +227,10 @@ export function App() {
           )}
           {phase === "ready" && (
             <>
-              {operations[0] && (
+              {imageOperation && (
                 <div hidden={page !== "home"}>
                   <Converter
-                    operation={operations[0]}
+                    operation={imageOperation}
                     directory={settings.directory}
                     updateSettings={setSettings}
                     onSubmit={() => setPage("queue")}
@@ -263,6 +269,18 @@ export function App() {
               {mediaOpened && (
                 <div hidden={page !== "media"}>
                   <MediaWorkspace
+                    directory={settings.directory}
+                    updateSettings={setSettings}
+                    onSubmit={() => setPage("queue")}
+                  />
+                </div>
+              )}
+              {dataOpened && (
+                <div hidden={page !== "data"}>
+                  <DataWorkspace
+                    directions={operations.filter(
+                      (operation) => "input" in operation,
+                    )}
                     directory={settings.directory}
                     updateSettings={setSettings}
                     onSubmit={() => setPage("queue")}
