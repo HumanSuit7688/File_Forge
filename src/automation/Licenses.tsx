@@ -93,28 +93,8 @@ export function Licenses({ back }: { back: () => void }) {
         </Card>
       )}
       <Card className="settings-card">
-        <h3>Компоненты, установленные отдельно</h3>
-        <dl className="license-list">
-          <div>
-            <dt>LibreOffice</dt>
-            <dd>MPL 2.0 и LGPL v3+</dd>
-          </div>
-          <div>
-            <dt>Pandoc</dt>
-            <dd>GPL v2 или новее</dd>
-          </div>
-          <div>
-            <dt>FFmpeg и ffprobe</dt>
-            <dd>
-              Лицензия зависит от сборки. Сведения отображаются в разделе «Видео
-              и аудио».
-            </dd>
-          </div>
-          <div>
-            <dt>Microsoft Edge WebView2</dt>
-            <dd>Условия Microsoft входят в поставку среды выполнения.</dd>
-          </div>
-        </dl>
+        <h3>Microsoft Edge WebView2</h3>
+        <p>Условия Microsoft входят в поставку среды выполнения.</p>
       </Card>
     </div>
   );

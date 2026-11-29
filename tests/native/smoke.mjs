@@ -1,5 +1,5 @@
 // Run against a built Windows executable with its bundled frontend.
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { expect } from "@playwright/test";
 import { withFileForge } from "./session.mjs";
 const mode = process.argv[2];
@@ -35,6 +35,33 @@ await withFileForge(executable, [], async ({ page }) => {
       window.__TAURI_INTERNALS__.invoke("pdf_availability"),
     );
     expect(availability).toEqual({ qpdf: true, pdfium: true });
+  }
+  if (process.env.FILEFORGE_EXPECT_BUNDLED_ENGINES === "1") {
+    const { documents, media } = await page.evaluate(async () => {
+      const invoke = window.__TAURI_INTERNALS__.invoke;
+      return {
+        documents: await invoke("document_engines"),
+        media: await invoke("media_engine"),
+      };
+    });
+    expect(documents.map((engine) => engine.id)).toEqual([
+      "libreoffice",
+      "pandoc",
+    ]);
+    const engines = [
+      [documents[0], "libreoffice/program/soffice.com"],
+      [documents[1], "pandoc/pandoc.exe"],
+      [media, "ffmpeg/bin/ffmpeg.exe"],
+    ];
+    for (const [engine, relative] of engines) {
+      expect(engine.source).toBe("bundled");
+      expect(engine.problem).toBeNull();
+      expect(engine.version).toBeTruthy();
+      expect(resolve(engine.path)).toBe(
+        resolve(dirname(executable), "engines", relative),
+      );
+    }
+    expect(media.capabilities.audio).toContain("mp3");
   }
   await page.getByRole("button", { name: "Документы", exact: true }).click();
   await expect(
@@ -87,6 +114,14 @@ await withFileForge(executable, [], async ({ page }) => {
     await expect(page.getByLabel("Текст лицензии: qpdf 12.4.2")).toContainText(
       "Apache License",
     );
+  }
+  if (process.env.FILEFORGE_EXPECT_BUNDLED_ENGINES === "1") {
+    for (const name of ["LibreOffice", "Pandoc", "FFmpeg и ffprobe"]) {
+      await page.getByRole("button", { name: `Лицензия: ${name}` }).click();
+      await expect(page.getByLabel(`Текст лицензии: ${name}`)).toContainText(
+        /license/i,
+      );
+    }
   }
   await page.getByRole("button", { name: "Очередь", exact: true }).click();
   await expect(page.getByText("Очередь пуста")).toBeVisible();

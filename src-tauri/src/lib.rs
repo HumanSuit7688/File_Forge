@@ -1,4 +1,5 @@
 mod automation;
+mod bundled_engines;
 mod commands;
 mod data;
 mod documents;
@@ -44,21 +45,22 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(move |app| {
+            let resources = app.path().resource_dir()?;
             let queue = (|| {
                 let dir = app
                     .path()
                     .app_local_data_dir()
                     .map_err(|_| startup_error())?;
                 std::fs::create_dir_all(&dir).map_err(|_| startup_error())?;
-                storage::Storage::open(&dir.join("fileforge.sqlite3")).map(queue::Queue::new)
+                storage::Storage::open(&dir.join("fileforge.sqlite3"))
+                    .map(|storage| storage.with_resources(resources.clone()))
+                    .map(queue::Queue::new)
             })();
             app.manage(AppState {
                 queue,
                 selection: Default::default(),
                 explorer: inbox,
-                pdf: Arc::new(pdf::Tools::new(
-                    app.path().resource_dir()?.join("pdf-engines"),
-                )),
+                pdf: Arc::new(pdf::Tools::new(resources.join("pdf-engines"))),
             });
             Ok(())
         })

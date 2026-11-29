@@ -14,16 +14,29 @@ pub enum Notice {
     Application,
     Qpdf,
     Pdfium,
+    Libreoffice,
+    Pandoc,
+    Ffmpeg,
 }
 
 impl Notice {
-    const ALL: [Self; 3] = [Self::Application, Self::Qpdf, Self::Pdfium];
+    const ALL: [Self; 6] = [
+        Self::Application,
+        Self::Qpdf,
+        Self::Pdfium,
+        Self::Libreoffice,
+        Self::Pandoc,
+        Self::Ffmpeg,
+    ];
 
     fn title(self) -> &'static str {
         match self {
             Self::Application => "Библиотеки FileForge",
             Self::Qpdf => "qpdf 12.4.2",
             Self::Pdfium => "PDFium 160.0.8179.0",
+            Self::Libreoffice => "LibreOffice",
+            Self::Pandoc => "Pandoc",
+            Self::Ffmpeg => "FFmpeg и ffprobe",
         }
     }
 
@@ -32,6 +45,9 @@ impl Notice {
             Self::Application => "licenses/THIRD-PARTY-NOTICES.txt",
             Self::Qpdf => "pdf-engines/qpdf/LICENSE.txt",
             Self::Pdfium => "pdf-engines/pdfium/LICENSE",
+            Self::Libreoffice => "engines/libreoffice/license.txt",
+            Self::Pandoc => "engines/pandoc/COPYRIGHT.txt",
+            Self::Ffmpeg => "engines/ffmpeg/LICENSE",
         }
     }
 }
@@ -56,7 +72,8 @@ pub fn list(resources: &Path) -> Vec<Summary> {
 pub fn text(resources: &Path, notice: Notice) -> Result<String, Problem> {
     let mut paths = vec![resources.join(notice.primary())];
     match notice {
-        Notice::Application => {}
+        Notice::Application | Notice::Pandoc | Notice::Ffmpeg => {}
+        Notice::Libreoffice => paths.push(resources.join("engines/libreoffice/NOTICE")),
         Notice::Qpdf => {
             paths.push(resources.join("pdf-engines/qpdf/NOTICE.md"));
             let extra = resources.join("pdf-engines/qpdf/licenses");

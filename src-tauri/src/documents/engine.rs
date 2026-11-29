@@ -1,4 +1,5 @@
 use crate::{
+    bundled_engines::Source,
     domain::Problem,
     filesystem,
     process::{self, Limits},
@@ -22,7 +23,7 @@ pub struct EngineStatus {
     pub license: &'static str,
     pub website: &'static str,
     pub path: Option<PathBuf>,
-    pub source: Option<&'static str>,
+    pub source: Option<Source>,
     pub version: Option<String>,
     pub problem: Option<Problem>,
 }
@@ -138,23 +139,36 @@ impl Engine {
         }
     }
 
-    pub fn locate(self, storage: &Storage) -> Result<(PathBuf, &'static str), Problem> {
-        if let Some(path) = storage.value(self.key())? {
-            return self
-                .check_path(Path::new(&path))
-                .map(|path| (path, "manual"));
+    pub fn locate(self, storage: &Storage) -> Result<(PathBuf, Source), Problem> {
+        let manual = storage
+            .value(self.key())?
+            .map(|path| self.check_path(Path::new(&path)));
+        if let Some(Ok(path)) = &manual {
+            return Ok((path.clone(), Source::Manual));
+        }
+        let relative = match self {
+            Self::Libreoffice => "libreoffice/program/soffice.com",
+            Self::Pandoc => "pandoc/pandoc.exe",
+        };
+        if let Some(path) = storage.bundled_executable(relative) {
+            if let Ok(path) = self.check_path(&path) {
+                return Ok((path, Source::Bundled));
+            }
+        }
+        if let Some(Err(problem)) = manual {
+            return Err(problem);
         }
         for folder in ["ProgramW6432", "ProgramFiles"] {
             if let Some(base) = std::env::var_os(folder) {
                 if let Ok(path) = self.check_path(&PathBuf::from(base).join(self.installation())) {
-                    return Ok((path, "system"));
+                    return Ok((path, Source::System));
                 }
             }
         }
         if self == Self::Pandoc {
             if let Some(base) = std::env::var_os("LOCALAPPDATA") {
                 if let Ok(path) = self.check_path(&PathBuf::from(base).join(self.installation())) {
-                    return Ok((path, "system"));
+                    return Ok((path, Source::System));
                 }
             }
         }
@@ -195,7 +209,7 @@ impl Engine {
             Err(problem) => {
                 if let Ok(Some(path)) = storage.value(self.key()) {
                     status.path = Some(path.into());
-                    status.source = Some("manual");
+                    status.source = Some(Source::Manual);
                 }
                 status.problem = Some(problem);
             }

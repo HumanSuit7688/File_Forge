@@ -234,7 +234,9 @@ export function MediaWorkspace({ directory, updateSettings, onSubmit }: Props) {
             <p className="muted">
               {engine.source === "manual"
                 ? "Выбран вручную"
-                : "Системная установка"}{" "}
+                : engine.source === "bundled"
+                  ? "Установлен вместе с FileForge"
+                  : "Системная установка"}{" "}
               · {engine.license}
             </p>
           )}

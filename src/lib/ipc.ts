@@ -60,7 +60,8 @@ export const ipc = {
     ),
 };
 
-type LicenseId = "application" | "qpdf" | "pdfium";
+type LicenseId =
+  "application" | "qpdf" | "pdfium" | "libreoffice" | "pandoc" | "ffmpeg";
 
 export interface LicenseSummary {
   id: LicenseId;

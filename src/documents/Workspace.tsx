@@ -163,9 +163,11 @@ export function DocumentWorkspace({
               <p className="muted">
                 {engine.source === "manual"
                   ? "Путь выбран вручную"
-                  : engine.source === "system"
-                    ? "Системная установка"
-                    : "Движок не найден"}{" "}
+                  : engine.source === "bundled"
+                    ? "Установлен вместе с FileForge"
+                    : engine.source === "system"
+                      ? "Системная установка"
+                      : "Движок не найден"}{" "}
                 · {engine.license}
               </p>
               {engine.path && <p className="path">{engine.path}</p>}

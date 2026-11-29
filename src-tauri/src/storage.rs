@@ -5,7 +5,10 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-pub struct Storage(Mutex<Connection>);
+pub struct Storage {
+    connection: Mutex<Connection>,
+    resources: Option<PathBuf>,
+}
 
 fn failure(error: impl std::fmt::Display) -> Problem {
     tracing::error!(error = %error, "SQLite operation failed");
@@ -105,11 +108,23 @@ impl Storage {
                 .map_err(failure)?;
         }
         transaction.commit().map_err(failure)?;
-        Ok(Self(Mutex::new(connection)))
+        Ok(Self {
+            connection: Mutex::new(connection),
+            resources: None,
+        })
+    }
+
+    pub fn with_resources(mut self, resources: PathBuf) -> Self {
+        self.resources = Some(resources);
+        self
+    }
+
+    pub fn bundled_executable(&self, relative: &str) -> Option<PathBuf> {
+        crate::bundled_engines::executable(self.resources.as_deref()?, relative)
     }
 
     pub fn insert_batch(&self, jobs: &mut [Job]) -> Result<i64, Problem> {
-        let mut connection = self.0.lock().unwrap();
+        let mut connection = self.connection.lock().unwrap();
         let transaction = connection.transaction().map_err(failure)?;
         let mut batch = 0;
         for job in jobs {
@@ -133,7 +148,7 @@ impl Storage {
     }
 
     pub fn finish(&self, job: &Job) -> Result<(), Problem> {
-        self.0
+        self.connection
             .lock()
             .unwrap()
             .execute(
@@ -145,7 +160,7 @@ impl Storage {
     }
 
     pub fn history(&self) -> Result<Vec<Job>, Problem> {
-        let connection = self.0.lock().unwrap();
+        let connection = self.connection.lock().unwrap();
         let mut statement = connection
             .prepare("SELECT payload FROM jobs WHERE active = 0 ORDER BY id DESC LIMIT 200")
             .map_err(failure)?;
@@ -157,7 +172,7 @@ impl Storage {
     }
 
     pub fn clear_history(&self) -> Result<(), Problem> {
-        self.0
+        self.connection
             .lock()
             .unwrap()
             .execute("DELETE FROM jobs WHERE active = 0", [])
@@ -167,7 +182,7 @@ impl Storage {
 
     pub fn history_job(&self, id: i64) -> Result<Job, Problem> {
         let payload: Option<String> = self
-            .0
+            .connection
             .lock()
             .unwrap()
             .query_row(
@@ -183,7 +198,7 @@ impl Storage {
     }
 
     pub fn presets(&self) -> Result<Vec<Preset>, Problem> {
-        let connection = self.0.lock().unwrap();
+        let connection = self.connection.lock().unwrap();
         let mut query = connection
             .prepare("SELECT id, name, version, payload FROM presets ORDER BY name, id")
             .map_err(failure)?;
@@ -222,7 +237,7 @@ impl Storage {
             ));
         }
         crate::automation::validate(recipe)?;
-        let con = self.0.lock().unwrap();
+        let con = self.connection.lock().unwrap();
         let count: i64 = con
             .query_row("SELECT count(*) FROM presets", [], |row| row.get(0))
             .map_err(failure)?;
@@ -247,7 +262,7 @@ impl Storage {
     }
 
     pub fn remove_preset(&self, id: i64) -> Result<(), Problem> {
-        self.0
+        self.connection
             .lock()
             .unwrap()
             .execute("DELETE FROM presets WHERE id = ?1", [id])
@@ -256,7 +271,7 @@ impl Storage {
     }
 
     pub fn settings(&self) -> Result<Settings, Problem> {
-        let connection = self.0.lock().unwrap();
+        let connection = self.connection.lock().unwrap();
         let mut statement = connection
             .prepare("SELECT key, value FROM settings")
             .map_err(failure)?;
@@ -281,7 +296,7 @@ impl Storage {
     }
 
     pub fn set(&self, key: &str, value: Option<&str>) -> Result<(), Problem> {
-        self.0.lock().unwrap().execute(
+        self.connection.lock().unwrap().execute(
             "INSERT INTO settings(key, value) VALUES(?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![key, value]
         ).map_err(failure)?;
@@ -289,7 +304,7 @@ impl Storage {
     }
 
     pub fn value(&self, key: &str) -> Result<Option<String>, Problem> {
-        self.0
+        self.connection
             .lock()
             .unwrap()
             .query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| {

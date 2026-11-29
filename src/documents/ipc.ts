@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Problem, SelectionUpdate } from "../types";
+import type { EngineSource, Problem, SelectionUpdate } from "../types";
 
 export type DocumentFormat =
   "doc" | "docx" | "odt" | "rtf" | "markdown" | "html" | "txt" | "pdf";
@@ -15,7 +15,7 @@ export interface EngineStatus {
   license: string;
   website: string;
   path: string | null;
-  source: "system" | "manual" | null;
+  source: EngineSource | null;
   version: string | null;
   problem: Problem | null;
 }

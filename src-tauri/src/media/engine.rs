@@ -1,5 +1,6 @@
 use super::{Container, VideoCodec};
 use crate::{
+    bundled_engines::Source,
     domain::Problem,
     filesystem,
     process::{self, Limits},
@@ -42,7 +43,7 @@ pub struct EngineStatus {
     pub version: Option<String>,
     pub license: Option<&'static str>,
     pub path: Option<PathBuf>,
-    pub source: Option<&'static str>,
+    pub source: Option<Source>,
     pub capabilities: Capabilities,
     pub problem: Option<Problem>,
 }
@@ -87,9 +88,20 @@ impl Engine {
         Ok(Self { ffmpeg, ffprobe })
     }
 
-    pub fn locate(storage: &Storage) -> Result<(Self, &'static str), Problem> {
-        if let Some(path) = storage.value(SETTING)? {
-            return Self::from_path(Path::new(&path)).map(|tools| (tools, "manual"));
+    pub fn locate(storage: &Storage) -> Result<(Self, Source), Problem> {
+        let manual = storage
+            .value(SETTING)?
+            .map(|path| Self::from_path(Path::new(&path)));
+        if let Some(Ok(pair)) = &manual {
+            return Ok((pair.clone(), Source::Manual));
+        }
+        if let Some(path) = storage.bundled_executable("ffmpeg/bin/ffmpeg.exe") {
+            if let Ok(pair) = Self::from_path(&path) {
+                return Ok((pair, Source::Bundled));
+            }
+        }
+        if let Some(Err(problem)) = manual {
+            return Err(problem);
         }
         let dirs = [
             ("ProgramW6432", "ffmpeg/bin"),
@@ -101,7 +113,7 @@ impl Engine {
                 if let Ok(pair) =
                     Self::from_path(&PathBuf::from(base).join(relative).join("ffmpeg.exe"))
                 {
-                    return Ok((pair, "system"));
+                    return Ok((pair, Source::System));
                 }
             }
         }
@@ -220,7 +232,7 @@ impl Engine {
                 status.problem = Some(error);
                 if let Ok(Some(path)) = storage.value(SETTING) {
                     status.path = Some(path.into());
-                    status.source = Some("manual");
+                    status.source = Some(Source::Manual);
                 }
             }
         }

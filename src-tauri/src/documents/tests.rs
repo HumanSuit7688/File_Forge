@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    bundled_engines::Source,
     domain::{Snapshot, Status},
     queue::Queue,
 };
@@ -29,6 +30,28 @@ fn convert(
         destination: filesystem::directory(destination).unwrap(),
     };
     prepare(&plan, &|| false).unwrap().publish(&plan).unwrap()
+}
+
+#[test]
+fn bundled_pandoc_replaces_a_missing_manual_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let bundled = dir.path().join("engines/pandoc/pandoc.exe");
+    let manual = dir.path().join("custom/pandoc.exe");
+    let storage = Storage::open(&dir.path().join("settings.sqlite3"))
+        .unwrap()
+        .with_resources(dir.path().into());
+    storage.set("engine.pandoc", manual.to_str()).unwrap();
+    fs::create_dir_all(bundled.parent().unwrap()).unwrap();
+    fs::write(&bundled, []).unwrap();
+    let (path, source) = Engine::Pandoc.locate(&storage).unwrap();
+    assert_eq!(path, filesystem::local_path(&bundled).unwrap());
+    assert!(matches!(source, Source::Bundled));
+
+    fs::create_dir_all(manual.parent().unwrap()).unwrap();
+    fs::write(&manual, []).unwrap();
+    let (path, source) = Engine::Pandoc.locate(&storage).unwrap();
+    assert_eq!(path, filesystem::local_path(&manual).unwrap());
+    assert!(matches!(source, Source::Manual));
 }
 
 #[test]

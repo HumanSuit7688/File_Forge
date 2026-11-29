@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Problem, SelectionUpdate } from "../types";
+import type { EngineSource, Problem, SelectionUpdate } from "../types";
 
 export type Container =
   | "mp4"
@@ -38,7 +38,7 @@ export interface EngineStatus {
   version: string | null;
   license: string | null;
   path: string | null;
-  source: "manual" | "system" | null;
+  source: EngineSource | null;
   capabilities: {
     video: { container: Container; codec: Codec; audio: boolean }[];
     audio: Container[];

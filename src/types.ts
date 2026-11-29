@@ -134,3 +134,4 @@ export interface Snapshot {
   jobs: Job[];
   historyError: Problem | null;
 }
+export type EngineSource = "bundled" | "system" | "manual";
