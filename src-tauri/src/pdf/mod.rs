@@ -20,7 +20,7 @@ const MAX_INPUTS: usize = 32;
 const MAX_PAGES: u16 = 500;
 const MAX_EXPORT: u16 = 100;
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PageSize {
     A4,
@@ -36,14 +36,14 @@ impl PageSize {
     }
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PageEdit {
     pub page: u16,
     pub rotation: u16,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",

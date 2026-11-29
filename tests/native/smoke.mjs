@@ -129,6 +129,17 @@ try {
   await expect(
     page.getByRole("button", { name: "Выбрать файл данных" }),
   ).toBeEnabled();
+  await page
+    .getByRole("button", { name: "Автоматизация", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Пресеты и цепочки", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Добавить шаг", exact: true }),
+  ).toBeEnabled();
+  await page.getByRole("button", { name: "Настройки", exact: true }).click();
+  await expect(page.getByLabel("Режим обработки")).toBeVisible();
   await page.getByRole("button", { name: "Очередь", exact: true }).click();
   await expect(page.getByText("Очередь пуста")).toBeVisible();
   await page.getByRole("button", { name: "История", exact: true }).click();

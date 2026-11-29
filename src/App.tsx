@@ -11,11 +11,15 @@ import {
   Home,
   ListOrdered,
   Moon,
+  Settings2,
+  Workflow,
   Sun,
 } from "lucide-react";
 import { Button } from "./components/ui/button";
 import { Converter } from "./Converter";
 import { DataWorkspace } from "./data/Workspace";
+import { AutomationWorkspace } from "./automation/Workspace";
+import { SettingsPage } from "./automation/SettingsPage";
 import { Jobs } from "./Jobs";
 import { PdfWorkspace } from "./pdf/PdfWorkspace";
 import { DocumentWorkspace } from "./documents/Workspace";
@@ -25,7 +29,7 @@ import { useWorkspace, errorText } from "./lib/use-workspace";
 import { useQueue } from "./stores/queue";
 import type { Job } from "./types";
 
-function HistoryPage() {
+function HistoryPage({ onRepeat }: { onRepeat: () => void }) {
   const [jobs, setJobs] = useState<Job[]>();
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState(false);
@@ -93,7 +97,7 @@ function HistoryPage() {
               )}
             </div>
           )}
-          <Jobs jobs={jobs} history />
+          <Jobs jobs={jobs} history onRepeat={onRepeat} />
         </>
       )}
     </>
@@ -116,8 +120,15 @@ const pages = [
   },
   { id: "media", label: "Видео и аудио", title: "Видео и аудио", icon: Film },
   { id: "data", label: "Данные", title: "Конвертация данных", icon: Braces },
+  {
+    id: "automation",
+    label: "Автоматизация",
+    title: "Пресеты и цепочки",
+    icon: Workflow,
+  },
   { id: "queue", label: "Очередь", title: "Очередь задач", icon: ListOrdered },
   { id: "history", label: "История", title: "История", icon: History },
+  { id: "settings", label: "Настройки", title: "Настройки", icon: Settings2 },
 ] as const;
 
 export function App() {
@@ -126,6 +137,7 @@ export function App() {
   const [documentsOpened, setDocumentsOpened] = useState(false);
   const [mediaOpened, setMediaOpened] = useState(false);
   const [dataOpened, setDataOpened] = useState(false);
+  const [automationOpened, setAutomationOpened] = useState(false);
   const [systemDark, setSystemDark] = useState(
     () => matchMedia("(prefers-color-scheme: dark)").matches,
   );
@@ -137,6 +149,7 @@ export function App() {
     settings.theme === "dark" || (settings.theme !== "light" && systemDark);
   const current = pages.find((item) => item.id === page) ?? pages[0];
   const imageOperation = operations.find((operation) => "targets" in operation);
+  const dataDirections = operations.filter((operation) => "input" in operation);
   const goHome = useCallback(() => setPage("home"), []);
 
   useEffect(() => {
@@ -162,6 +175,9 @@ export function App() {
 
   return (
     <div className="shell">
+      <a className="skip-link" href="#workspace-main">
+        Перейти к содержимому
+      </a>
       <aside className="rail">
         <div className="brand">
           <span>
@@ -179,6 +195,7 @@ export function App() {
                 if (item.id === "documents") setDocumentsOpened(true);
                 if (item.id === "media") setMediaOpened(true);
                 if (item.id === "data") setDataOpened(true);
+                if (item.id === "automation") setAutomationOpened(true);
                 setPage(item.id);
               }}
             >
@@ -192,7 +209,7 @@ export function App() {
             {dark ? <Sun /> : <Moon />}
             {dark ? "Светлая тема" : "Тёмная тема"}
           </button>
-          <small>FileForge · 0.5.0</small>
+          <small>FileForge · 0.6.0</small>
         </div>
       </aside>
       <div className="workspace">
@@ -201,7 +218,7 @@ export function App() {
           <ChevronRight size={14} />
           {current.label}
         </header>
-        <main>
+        <main id="workspace-main" tabIndex={-1}>
           <h1>{current.title}</h1>
           {phase === "loading" && (
             <p role="status" className="notice">
@@ -278,16 +295,29 @@ export function App() {
               {dataOpened && (
                 <div hidden={page !== "data"}>
                   <DataWorkspace
-                    directions={operations.filter(
-                      (operation) => "input" in operation,
-                    )}
+                    directions={dataDirections}
                     directory={settings.directory}
                     updateSettings={setSettings}
                     onSubmit={() => setPage("queue")}
                   />
                 </div>
               )}
-              {page === "history" && <HistoryPage />}
+              {automationOpened && (
+                <div hidden={page !== "automation"}>
+                  <AutomationWorkspace
+                    directions={dataDirections}
+                    directory={settings.directory}
+                    updateSettings={setSettings}
+                    onSubmit={() => setPage("queue")}
+                  />
+                </div>
+              )}
+              {page === "history" && (
+                <HistoryPage onRepeat={() => setPage("queue")} />
+              )}
+              {page === "settings" && (
+                <SettingsPage settings={settings} update={setSettings} />
+              )}
             </>
           )}
         </main>

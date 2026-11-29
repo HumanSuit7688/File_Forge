@@ -117,6 +117,33 @@ export function Converter({
   }, [onDrop]);
 
   useEffect(() => {
+    let active = true;
+    async function receive() {
+      if (!active) return;
+      try {
+        const update = await ipc.takeExplorerInputs();
+        if (active && (update.files.length > 0 || update.truncated)) {
+          addFiles(update);
+          onDrop();
+        }
+      } catch (error) {
+        if (active) setMessage(errorText(error));
+      }
+    }
+    const listener = ipc.listenForExplorer(() => void receive());
+    void listener.then(receive, (error) => {
+      if (active) setMessage(errorText(error));
+    });
+    return () => {
+      active = false;
+      void listener.then(
+        (stop) => stop(),
+        () => {},
+      );
+    };
+  }, [onDrop]);
+
+  useEffect(() => {
     if (!request.inputs.length) return;
     let active = true;
     const timer = setTimeout(() => {

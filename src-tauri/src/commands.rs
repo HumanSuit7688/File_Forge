@@ -1,8 +1,8 @@
 use crate::domain::{BatchRequest, Job, Operation, Problem, Snapshot};
 use crate::queue::{Notify, Queue};
 use crate::selection::{self, Preview, Selection, SelectionUpdate};
-use crate::storage::Settings;
-use crate::{data, documents, engines, filesystem, media, pdf};
+use crate::storage::{Parallelism, Settings};
+use crate::{automation, data, documents, engines, explorer, filesystem, media, pdf};
 use serde::Serialize;
 use std::path::Path;
 use std::sync::Arc;
@@ -15,6 +15,7 @@ pub struct AppState {
     pub queue: Result<Queue, Problem>,
     pub selection: Arc<Selection>,
     pub pdf: Arc<pdf::Tools>,
+    pub explorer: Arc<explorer::Inbox>,
 }
 
 async fn blocking<T: Send + 'static>(
@@ -62,12 +63,21 @@ pub async fn pick_data_file(
     window: Window,
     state: State<'_, AppState>,
 ) -> Result<Option<SelectionUpdate>, Problem> {
+    pick_single("Данные", data::EXTENSIONS, window, &state.selection).await
+}
+
+async fn pick_single(
+    label: &str,
+    extensions: &[&str],
+    window: Window,
+    selection: &Selection,
+) -> Result<Option<SelectionUpdate>, Problem> {
     let (reply, result) = oneshot::channel();
     window
         .dialog()
         .file()
         .set_parent(&window)
-        .add_filter("Данные", data::EXTENSIONS)
+        .add_filter(label, extensions)
         .pick_file(move |path| {
             let _ = reply.send(path);
         });
@@ -75,7 +85,119 @@ pub async fn pick_data_file(
         return Ok(None);
     };
     let path = path.into_path().map_err(|_| dialog_error())?;
-    Ok(Some(state.selection.register(&[path])))
+    Ok(Some(selection.register(&[path])))
+}
+
+#[tauri::command]
+pub async fn pick_recipe_input(
+    window: Window,
+    state: State<'_, AppState>,
+) -> Result<Option<SelectionUpdate>, Problem> {
+    pick_single(
+        "Файл для цепочки",
+        &["png", "jpg", "jpeg", "webp", "csv", "json", "yaml", "yml"],
+        window,
+        &state.selection,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn take_explorer_inputs(state: State<'_, AppState>) -> Result<SelectionUpdate, Problem> {
+    let inbox = state.explorer.clone();
+    let selection = state.selection.clone();
+    blocking(move || Ok(inbox.take(&selection))).await
+}
+
+fn recipe_plan(
+    queue: &Queue,
+    path: &Path,
+    request: automation::Request,
+) -> Result<automation::Plan, Problem> {
+    let directory =
+        if request.use_saved_directory {
+            Some(
+                queue.storage.settings()?.directory.ok_or_else(|| {
+                    Problem::new("missing_directory", "Выберите папку результата.")
+                })?,
+            )
+        } else {
+            None
+        };
+    automation::plan(path, directory.as_deref(), request.recipe)
+}
+
+#[tauri::command]
+pub async fn preview_recipe(
+    request: automation::Request,
+    state: State<'_, AppState>,
+) -> Result<std::path::PathBuf, Problem> {
+    let path = selected_path(&state, request.input)?;
+    let queue = state.queue.clone()?;
+    blocking(move || recipe_plan(&queue, &path, request)?.preview()).await
+}
+
+#[tauri::command]
+pub async fn submit_recipe(
+    request: automation::Request,
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> Result<i64, Problem> {
+    let path = selected_path(&state, request.input)?;
+    let queue = state.queue.clone()?;
+    let tools = state.pdf.clone();
+    blocking(move || {
+        let plan = recipe_plan(&queue, &path, request)?;
+        queue.submit_recipe(tools, plan, notify(app))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn presets(state: State<'_, AppState>) -> Result<Vec<automation::Preset>, Problem> {
+    let storage = state.queue.clone()?.storage;
+    blocking(move || storage.presets()).await
+}
+
+#[tauri::command]
+pub async fn save_preset(
+    name: String,
+    recipe: automation::Recipe,
+    state: State<'_, AppState>,
+) -> Result<i64, Problem> {
+    let storage = state.queue.clone()?.storage;
+    blocking(move || storage.add_preset(&name, &recipe)).await
+}
+
+#[tauri::command]
+pub async fn remove_preset(id: i64, state: State<'_, AppState>) -> Result<(), Problem> {
+    let storage = state.queue.clone()?.storage;
+    blocking(move || storage.remove_preset(id)).await
+}
+
+#[tauri::command]
+pub async fn repeat_job(
+    id: i64,
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> Result<i64, Problem> {
+    let queue = state.queue.clone()?;
+    let tools = state.pdf.clone();
+    blocking(move || queue.repeat(id, tools, notify(app))).await
+}
+
+#[tauri::command]
+pub async fn set_parallelism(
+    policy: Parallelism,
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> Result<Settings, Problem> {
+    let queue = state.queue.clone()?;
+    blocking(move || {
+        queue.set_parallelism(policy, notify(app))?;
+        queue.storage.settings()
+    })
+    .await
 }
 
 #[tauri::command]

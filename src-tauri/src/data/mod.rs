@@ -23,7 +23,7 @@ const MAX_INPUT: u64 = 4 * 1024 * 1024;
 const MAX_RESULT: u64 = 16 * 1024 * 1024;
 pub const EXTENSIONS: &[&str] = &["csv", "json", "yaml", "yml"];
 
-#[derive(Clone, Copy, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Format {
     Csv,
@@ -40,7 +40,7 @@ impl Format {
         }
     }
 
-    fn from_path(path: &Path) -> Option<Self> {
+    pub(crate) fn from_path(path: &Path) -> Option<Self> {
         match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
             "csv" => Some(Self::Csv),
             "json" => Some(Self::Json),
@@ -91,7 +91,7 @@ pub const DIRECTIONS: &[Direction] = &[
     },
 ];
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Delimiter {
     Comma,
@@ -112,24 +112,24 @@ impl Delimiter {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Request {
-    operation_id: String,
-    input: u64,
-    delimiter: Option<Delimiter>,
-    use_saved_directory: bool,
+    pub operation_id: String,
+    pub input: u64,
+    pub delimiter: Option<Delimiter>,
+    pub use_saved_directory: bool,
 }
 
 pub struct Plan {
     pub source: PathBuf,
     pub direction: Direction,
-    destination: PathBuf,
-    delimiter: Option<Delimiter>,
+    pub destination: PathBuf,
+    pub delimiter: Option<Delimiter>,
 }
 
-pub fn plan(selection: &Selection, storage: &Storage, request: Request) -> Result<Plan, Problem> {
+pub(crate) fn direction(id: &str, delimiter: Option<Delimiter>) -> Result<Direction, Problem> {
     let direction = DIRECTIONS
         .iter()
         .copied()
-        .find(|item| item.id == request.operation_id)
+        .find(|item| item.id == id)
         .ok_or_else(|| {
             Problem::new(
                 "data_direction",
@@ -137,12 +137,17 @@ pub fn plan(selection: &Selection, storage: &Storage, request: Request) -> Resul
             )
         })?;
     let csv = direction.input == Format::Csv || direction.output == Format::Csv;
-    if csv != request.delimiter.is_some() {
+    if csv != delimiter.is_some() {
         return Err(Problem::new(
             "data_delimiter",
             "Укажите разделитель для преобразования CSV.",
         ));
     }
+    Ok(direction)
+}
+
+pub fn plan(selection: &Selection, storage: &Storage, request: Request) -> Result<Plan, Problem> {
+    let direction = direction(&request.operation_id, request.delimiter)?;
     let source = selection
         .paths(&[request.input])?
         .pop()

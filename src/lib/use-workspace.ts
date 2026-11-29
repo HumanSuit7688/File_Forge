@@ -19,6 +19,7 @@ export function useWorkspace() {
   const [settings, setSettings] = useState<Settings>({
     theme: null,
     directory: null,
+    parallelism: "balanced",
   });
   const [phase, setPhase] = useState<"loading" | "ready" | "error">("loading");
   const [error, setError] = useState("");

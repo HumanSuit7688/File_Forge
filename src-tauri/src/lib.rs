@@ -1,8 +1,10 @@
+mod automation;
 mod commands;
 mod data;
 mod documents;
 mod domain;
 mod engines;
+mod explorer;
 mod filesystem;
 mod media;
 #[cfg(test)]
@@ -15,14 +17,32 @@ mod storage;
 
 use commands::AppState;
 use domain::Problem;
+use std::sync::Arc;
 use tauri::{Emitter, Manager};
 
 pub fn run() {
     let _ = tracing_subscriber::fmt().with_target(false).try_init();
-    tauri::Builder::default()
+    let inbox = Arc::new(explorer::Inbox::default());
+    let builder = tauri::Builder::default();
+    #[cfg(windows)]
+    let builder = {
+        inbox.receive(std::env::args_os());
+        let pending = inbox.clone();
+        builder.plugin(tauri_plugin_single_instance::init(move |app, args, _| {
+            if pending.receive(args.into_iter().map(Into::into)) {
+                let _ = app.emit_to("main", "explorer-selection-ready", ());
+            }
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }))
+    };
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .setup(|app| {
+        .setup(move |app| {
             let queue = (|| {
                 let dir = app
                     .path()
@@ -34,7 +54,8 @@ pub fn run() {
             app.manage(AppState {
                 queue,
                 selection: Default::default(),
-                pdf: std::sync::Arc::new(pdf::Tools::new(
+                explorer: inbox,
+                pdf: Arc::new(pdf::Tools::new(
                     app.path().resource_dir()?.join("pdf-engines"),
                 )),
             });
@@ -79,7 +100,16 @@ pub fn run() {
             commands::open_media_engine_site,
             commands::submit_media,
             commands::pick_data_file,
-            commands::submit_data
+            commands::submit_data,
+            commands::take_explorer_inputs,
+            commands::pick_recipe_input,
+            commands::preview_recipe,
+            commands::submit_recipe,
+            commands::presets,
+            commands::save_preset,
+            commands::remove_preset,
+            commands::repeat_job,
+            commands::set_parallelism
         ])
         .run(tauri::generate_context!())
         .expect("failed to run FileForge");

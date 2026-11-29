@@ -42,6 +42,32 @@ export interface SelectionUpdate {
 export interface Settings {
   theme: Theme | null;
   directory: string | null;
+  parallelism: Parallelism;
+}
+
+export type Parallelism = "sequential" | "balanced";
+
+export type RecipeStep =
+  | { kind: "image"; options: ImageOptions }
+  | { kind: "pdf"; paper: "a4" | "letter"; marginMm: number }
+  | { kind: "data"; operationId: string; delimiter: Delimiter | null };
+
+export interface Recipe {
+  version: number;
+  steps: RecipeStep[];
+}
+
+export interface Preset {
+  id: number;
+  name: string;
+  version: number;
+  recipe: Recipe | null;
+}
+
+export interface RecipeRequest {
+  input: number;
+  useSavedDirectory: boolean;
+  recipe: Recipe;
 }
 
 export interface ImageOptions {
@@ -100,6 +126,7 @@ export interface Job {
   error: Problem | null;
   output: { path: string; bytes: number } | null;
   progress?: number;
+  replay?: { version: number };
 }
 
 export interface Snapshot {

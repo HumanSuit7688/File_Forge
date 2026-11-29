@@ -1,15 +1,17 @@
+use crate::automation::{self, Replay, ReplayAction};
 use crate::domain::{now_ms, Conversion, Job, Output, Problem, Snapshot, Status};
-use crate::{data, documents, engines, filesystem, media, pdf, storage::Storage};
+use crate::storage::{Parallelism, Storage};
+use crate::{data, documents, engines, filesystem, media, pdf};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-const PARALLELISM: usize = 2;
 const LIMIT: usize = 200;
 
 #[derive(Default)]
 struct State {
     snapshot: Snapshot,
     workers: usize,
+    parallelism: Parallelism,
     media_running: bool,
     external_plans: HashMap<i64, Work>,
 }
@@ -20,6 +22,7 @@ enum Work {
     Document(documents::Plan),
     Media(media::Plan),
     Data(data::Plan),
+    Recipe(Arc<pdf::Tools>, automation::Plan),
 }
 
 enum Staged {
@@ -28,6 +31,7 @@ enum Staged {
     Document(documents::Prepared),
     Media(media::Prepared),
     Data(data::Prepared),
+    Recipe(automation::Prepared),
 }
 
 #[derive(Clone)]
@@ -40,8 +44,12 @@ pub type Notify = Arc<dyn Fn(&Snapshot) + Send + Sync>;
 
 impl Queue {
     pub fn new(storage: Storage) -> Self {
+        let parallelism = storage.settings().unwrap_or_default().parallelism;
         Self {
-            state: Arc::default(),
+            state: Arc::new(Mutex::new(State {
+                parallelism,
+                ..State::default()
+            })),
             storage: Arc::new(storage),
         }
     }
@@ -79,6 +87,7 @@ impl Queue {
                 error: None,
                 output: None,
                 progress: None,
+                replay: None,
             })
             .collect();
         self.enqueue(jobs, Vec::new(), notify)
@@ -90,7 +99,7 @@ impl Queue {
         plan: pdf::Plan,
         notify: Notify,
     ) -> Result<i64, Problem> {
-        let job = external_job(
+        let mut job = external_job(
             plan.action.id(),
             plan.action.engine(),
             format!(
@@ -102,6 +111,13 @@ impl Queue {
                     .to_string_lossy()
             ),
         );
+        job.replay = Some(Replay::new(
+            plan.inputs.clone(),
+            plan.destination.clone(),
+            ReplayAction::Pdf {
+                action: plan.action.clone(),
+            },
+        ));
         self.enqueue(vec![job], vec![Work::Pdf(tools, plan)], notify)
     }
 
@@ -113,7 +129,7 @@ impl Queue {
         let jobs = plans
             .iter()
             .map(|plan| {
-                external_job(
+                let mut job = external_job(
                     "document.convert",
                     plan.engine.id(),
                     format!(
@@ -124,7 +140,15 @@ impl Queue {
                             .to_string_lossy(),
                         plan.target.extension().to_ascii_uppercase()
                     ),
-                )
+                );
+                job.replay = Some(Replay::new(
+                    vec![plan.source.clone()],
+                    plan.destination.clone(),
+                    ReplayAction::Document {
+                        target: plan.target,
+                    },
+                ));
+                job
             })
             .collect();
         self.enqueue(
@@ -147,7 +171,14 @@ impl Queue {
                 .extension()
                 .to_ascii_uppercase()
         );
-        let job = external_job(plan.request.action.id(), "ffmpeg", name);
+        let mut job = external_job(plan.request.action.id(), "ffmpeg", name);
+        let mut request = plan.request.clone();
+        request.input = 0;
+        job.replay = Some(Replay::new(
+            vec![plan.source.clone()],
+            plan.destination.clone(),
+            ReplayAction::Media { request },
+        ));
         self.enqueue(vec![job], vec![Work::Media(plan)], notify)
     }
 
@@ -160,8 +191,79 @@ impl Queue {
                 .to_string_lossy(),
             plan.direction.output.extension().to_ascii_uppercase(),
         );
-        let job = external_job(plan.direction.id, plan.direction.engine_id, name);
+        let mut job = external_job(plan.direction.id, plan.direction.engine_id, name);
+        job.replay = Some(Replay::new(
+            vec![plan.source.clone()],
+            plan.destination.clone(),
+            ReplayAction::Data {
+                operation_id: plan.direction.id.into(),
+                delimiter: plan.delimiter,
+            },
+        ));
         self.enqueue(vec![job], vec![Work::Data(plan)], notify)
+    }
+
+    pub fn submit_recipe(
+        &self,
+        tools: Arc<pdf::Tools>,
+        plan: automation::Plan,
+        notify: Notify,
+    ) -> Result<i64, Problem> {
+        let mut job = external_job(
+            automation::OPERATION,
+            "rust.workflow",
+            format!(
+                "{} → {}",
+                plan.source
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy(),
+                plan.extension.to_ascii_uppercase()
+            ),
+        );
+        job.replay = Some(Replay::new(
+            vec![plan.source.clone()],
+            plan.destination.clone(),
+            ReplayAction::Chain {
+                recipe: plan.recipe.clone(),
+            },
+        ));
+        self.enqueue(vec![job], vec![Work::Recipe(tools, plan)], notify)
+    }
+
+    pub fn repeat(&self, id: i64, tools: Arc<pdf::Tools>, notify: Notify) -> Result<i64, Problem> {
+        let job = self.storage.history_job(id)?;
+        let replay = job
+            .replay
+            .or_else(|| {
+                job.conversion.map(|plan| {
+                    Replay::new(
+                        vec![plan.source],
+                        plan.destination,
+                        ReplayAction::Image {
+                            options: plan.options,
+                        },
+                    )
+                })
+            })
+            .ok_or_else(|| {
+                Problem::new(
+                    "replay_missing",
+                    "Запись создана без параметров для повтора.",
+                )
+            })?;
+        replay.submit(self, tools, notify)
+    }
+
+    pub fn set_parallelism(&self, parallelism: Parallelism, notify: Notify) -> Result<(), Problem> {
+        let workers = {
+            let mut state = self.state.lock().unwrap();
+            self.storage.set("parallelism", Some(parallelism.key()))?;
+            state.parallelism = parallelism;
+            reserve_workers(&mut state)
+        };
+        self.start_workers(workers, &notify);
+        Ok(())
     }
 
     fn enqueue(&self, mut jobs: Vec<Job>, work: Vec<Work>, notify: Notify) -> Result<i64, Problem> {
@@ -192,23 +294,20 @@ impl Queue {
                 false
             });
             state.snapshot.jobs.append(&mut jobs);
-            let queued = state
-                .snapshot
-                .jobs
-                .iter()
-                .filter(|job| job.status == Status::Queued)
-                .count();
-            let workers = (PARALLELISM - state.workers).min(queued);
-            state.workers += workers;
+            let workers = reserve_workers(&mut state);
             (batch, workers, changed(&mut state))
         };
         notify(&snapshot);
+        self.start_workers(workers, &notify);
+        Ok(batch)
+    }
+
+    fn start_workers(&self, workers: usize, notify: &Notify) {
         for _ in 0..workers {
             let queue = self.clone();
             let notify = notify.clone();
             tokio::task::spawn_blocking(move || queue.drain(&notify));
         }
-        Ok(batch)
     }
 
     pub fn cancel(&self, id: i64, notify: Notify) -> Result<(), Problem> {
@@ -255,6 +354,10 @@ impl Queue {
         loop {
             let (id, plan, snapshot) = {
                 let mut state = self.state.lock().unwrap();
+                if state.workers > state.parallelism.workers() {
+                    state.workers -= 1;
+                    return;
+                }
                 let allow_media = !state.media_running;
                 let Some(job) = state.snapshot.jobs.iter_mut().find(|job| {
                     job.status == Status::Queued && (allow_media || job.engine_id != "ffmpeg")
@@ -302,6 +405,8 @@ impl Queue {
                 Work::Data(plan) => {
                     data::prepare(plan, &cancelled).map(|stage| Some(Staged::Data(stage)))
                 }
+                Work::Recipe(tools, plan) => automation::prepare(tools, plan, &cancelled)
+                    .map(|stage| Some(Staged::Recipe(stage))),
                 Work::Media(plan) => media::prepare(plan, &cancelled, &mut |percent| {
                     let snapshot = {
                         let mut state = self.state.lock().unwrap();
@@ -349,6 +454,9 @@ impl Queue {
                             stage.publish(plan).map(Some)
                         }
                         (Some(Staged::Data(stage)), Work::Data(plan)) => {
+                            stage.publish(plan).map(Some)
+                        }
+                        (Some(Staged::Recipe(stage)), Work::Recipe(_, plan)) => {
                             stage.publish(plan).map(Some)
                         }
                         (None, _) => Ok(None),
@@ -402,7 +510,24 @@ fn external_job(operation: &str, engine: &str, name: String) -> Job {
         error: None,
         output: None,
         progress: None,
+        replay: None,
     }
+}
+
+fn reserve_workers(state: &mut State) -> usize {
+    let queued = state
+        .snapshot
+        .jobs
+        .iter()
+        .filter(|job| job.status == Status::Queued)
+        .count();
+    let workers = state
+        .parallelism
+        .workers()
+        .saturating_sub(state.workers)
+        .min(queued);
+    state.workers += workers;
+    workers
 }
 
 fn find(state: &mut State, id: i64) -> Result<&mut Job, Problem> {

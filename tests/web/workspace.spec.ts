@@ -4,6 +4,12 @@ test("browser explains missing desktop core and preserves keyboard navigation", 
   page,
 }) => {
   await page.goto("/");
+  await page.keyboard.press("Tab");
+  await expect(
+    page.getByRole("link", { name: "Перейти к содержимому" }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("main")).toBeFocused();
   await expect(page.getByRole("alert")).toContainText("Ядро недоступно");
   await expect(page.getByRole("button", { name: "Выбрать файлы" })).toHaveCount(
     0,

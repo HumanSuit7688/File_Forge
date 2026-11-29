@@ -35,11 +35,14 @@ function size(bytes: number) {
 export function Jobs({
   jobs,
   history = false,
+  onRepeat,
 }: {
   jobs: Job[];
   history?: boolean;
+  onRepeat?: () => void;
 }) {
   const [error, setError] = useState("");
+  const [repeating, setRepeating] = useState<number | null>(null);
   const grouped = new Map<number, Job[]>();
   for (const job of jobs) {
     const group = grouped.get(job.batchId);
@@ -115,6 +118,27 @@ export function Jobs({
                         </small>
                       </>
                     )}
+                    {history &&
+                      (job.conversion || job.replay?.version === 1) && (
+                        <Button
+                          variant="outline"
+                          disabled={repeating !== null}
+                          aria-label={`Повторить: ${job.name}`}
+                          onClick={() =>
+                            void act(async () => {
+                              setRepeating(job.id);
+                              try {
+                                await ipc.repeatJob(job.id);
+                                onRepeat?.();
+                              } finally {
+                                setRepeating(null);
+                              }
+                            })
+                          }
+                        >
+                          Повторить
+                        </Button>
+                      )}
                     {history && job.finishedAt && (
                       <small>
                         {new Date(job.finishedAt).toLocaleString("ru-RU")}

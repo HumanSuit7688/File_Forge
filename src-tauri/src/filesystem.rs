@@ -140,12 +140,7 @@ pub fn publish_staged_file(
         return Err(write_error());
     }
     for i in 0..1000 {
-        let name = if i == 0 {
-            format!("{stem}.{extension}")
-        } else {
-            format!("{stem} ({i}).{extension}")
-        };
-        let path = destination.join(name);
+        let path = staged_name(destination, stem, extension, i);
         match move_without_replace(staged, &path) {
             Ok(()) => return Ok(path),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists || path.exists() => {}
@@ -153,6 +148,28 @@ pub fn publish_staged_file(
         }
     }
     Err(name_limit())
+}
+
+pub fn preview_staged_file(
+    destination: &Path,
+    stem: &str,
+    extension: &str,
+) -> Result<PathBuf, Problem> {
+    for i in 0..1000 {
+        let path = staged_name(destination, stem, extension, i);
+        if !occupied(&path)? {
+            return Ok(path);
+        }
+    }
+    Err(name_limit())
+}
+
+fn staged_name(directory: &Path, stem: &str, extension: &str, suffix: u32) -> PathBuf {
+    if suffix == 0 {
+        directory.join(format!("{stem}.{extension}"))
+    } else {
+        directory.join(format!("{stem} ({suffix}).{extension}"))
+    }
 }
 
 fn name_limit() -> Problem {

@@ -129,6 +129,8 @@ pub struct Job {
     pub output: Option<Output>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replay: Option<crate::automation::Replay>,
 }
 
 #[derive(Clone, Default, Serialize)]

@@ -44,6 +44,21 @@ button:focus-visible {
   outline: 3px solid #ac8537;
   outline-offset: 3px;
 }
+.skip-link {
+  position: fixed;
+  z-index: 2;
+  top: 12px;
+  left: 12px;
+  padding: 8px 12px;
+  border: 2px solid var(--accent);
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--card);
+  transform: translateY(-200%);
+}
+.skip-link:focus {
+  transform: translateY(0);
+}
 .shell {
   display: grid;
   grid-template-columns: 218px minmax(0, 1fr);
@@ -316,6 +331,7 @@ section + section {
 }
 .form-grid select,
 .destination select,
+.destination input,
 input[type="color"] {
   border: 1px solid var(--line);
   color: var(--text);
@@ -323,6 +339,18 @@ input[type="color"] {
   border-radius: 8px;
   padding: 8px;
   min-height: 40px;
+}
+.recipe-step {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px;
+}
+.recipe-step legend {
+  padding: 0 6px;
+  font-weight: 600;
 }
 input[type="range"] {
   accent-color: var(--accent);

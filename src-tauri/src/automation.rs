@@ -1,0 +1,468 @@
+use crate::domain::{BatchRequest, Conflict, Conversion, ImageOptions, Output, Problem};
+use crate::{
+    data, documents, engines, filesystem, media, pdf,
+    queue::{Notify, Queue},
+    selection::{self, Selection},
+};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+pub const VERSION: u16 = 1;
+pub const OPERATION: &str = "automation.run";
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Recipe {
+    pub version: u16,
+    pub steps: Vec<Step>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "lowercase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum Step {
+    Image {
+        options: ImageOptions,
+    },
+    Pdf {
+        paper: pdf::PageSize,
+        margin_mm: u16,
+    },
+    Data {
+        operation_id: String,
+        delimiter: Option<data::Delimiter>,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Image,
+    Data(data::Format),
+    Pdf,
+}
+
+impl Step {
+    fn types(&self) -> Result<(Kind, Kind, &'static str), Problem> {
+        match self {
+            Self::Image { options }
+                if (1..=100).contains(&options.quality)
+                    && matches!(options.conflict, Conflict::Suffix) =>
+            {
+                Ok((Kind::Image, Kind::Image, options.target.extension()))
+            }
+            Self::Pdf { margin_mm, .. } if *margin_mm <= 40 => Ok((Kind::Image, Kind::Pdf, "pdf")),
+            Self::Data {
+                operation_id,
+                delimiter,
+            } => {
+                let d = data::direction(operation_id, *delimiter)?;
+                Ok((
+                    Kind::Data(d.input),
+                    Kind::Data(d.output),
+                    d.output.extension(),
+                ))
+            }
+            _ => Err(Problem::new(
+                "recipe_parameters",
+                "Проверьте качество, поля и параметры шага.",
+            )),
+        }
+    }
+}
+
+pub fn validate(recipe: &Recipe) -> Result<(), Problem> {
+    types(recipe).map(|_| ())
+}
+
+fn types(recipe: &Recipe) -> Result<(Kind, &'static str), Problem> {
+    if recipe.version != VERSION {
+        return Err(Problem::new(
+            "recipe_version",
+            "Эта версия параметров пресета не поддерживается.",
+        ));
+    }
+    if !(1..=5).contains(&recipe.steps.len()) {
+        return Err(Problem::new(
+            "recipe_steps",
+            "Добавьте от одного до пяти шагов.",
+        ));
+    }
+    let (input, mut output, mut extension) = recipe.steps[0].types()?;
+    for (index, step) in recipe.steps.iter().enumerate().skip(1) {
+        let (expected, next, next_extension) = step.types()?;
+        if expected != output {
+            return Err(Problem::new(
+                "recipe_format",
+                &format!(
+                    "Шаг {} не поддерживает результат предыдущего шага.",
+                    index + 1
+                ),
+            ));
+        }
+        output = next;
+        extension = next_extension;
+    }
+    Ok((input, extension))
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Preset {
+    pub id: i64,
+    pub name: String,
+    pub version: u16,
+    pub recipe: Option<Recipe>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Request {
+    pub input: u64,
+    pub use_saved_directory: bool,
+    pub recipe: Recipe,
+}
+
+pub struct Plan {
+    pub source: PathBuf,
+    pub destination: PathBuf,
+    pub recipe: Recipe,
+    pub extension: &'static str,
+}
+
+fn stem(path: &Path) -> Result<&str, Problem> {
+    path.file_stem()
+        .and_then(|name| name.to_str())
+        .ok_or_else(filesystem::write_error)
+}
+
+pub fn plan(source: &Path, saved: Option<&Path>, recipe: Recipe) -> Result<Plan, Problem> {
+    let (input, extension) = types(&recipe)?;
+    let source = filesystem::local_path(source)?;
+    stem(&source)?;
+    match input {
+        Kind::Image => {
+            engines::inspect(&source)?;
+        }
+        Kind::Data(kind) if data::Format::from_path(&source) == Some(kind) && source.is_file() => {}
+        _ => {
+            return Err(Problem::new(
+                "recipe_input",
+                "Формат выбранного файла не подходит для первого шага.",
+            ))
+        }
+    }
+    let destination = filesystem::directory(
+        saved.unwrap_or(source.parent().ok_or_else(filesystem::write_error)?),
+    )?;
+    Ok(Plan {
+        source,
+        destination,
+        recipe,
+        extension,
+    })
+}
+
+impl Plan {
+    pub fn preview(&self) -> Result<PathBuf, Problem> {
+        filesystem::preview_staged_file(&self.destination, stem(&self.source)?, self.extension)
+    }
+}
+
+pub struct Prepared {
+    _stage: tempfile::TempDir,
+    output: Output,
+}
+
+impl Prepared {
+    pub fn publish(self, plan: &Plan) -> Result<Output, Problem> {
+        let path = filesystem::publish_staged_file(
+            &self.output.path,
+            &plan.destination,
+            stem(&plan.source)?,
+            plan.extension,
+        )?;
+        Ok(Output {
+            path,
+            bytes: self.output.bytes,
+        })
+    }
+}
+
+pub fn prepare(
+    tools: &pdf::Tools,
+    plan: &Plan,
+    stop: &dyn Fn() -> bool,
+) -> Result<Prepared, Problem> {
+    let cancelled = || Problem::new("cancelled", "Цепочка отменена.");
+    if stop() {
+        return Err(cancelled());
+    }
+    if filesystem::directory(&plan.destination)? != plan.destination
+        || filesystem::local_path(&plan.source)? != plan.source
+    {
+        return Err(Problem::new(
+            "recipe_path",
+            "Путь исходного файла или папки результата изменился.",
+        ));
+    }
+    let stage = tempfile::Builder::new()
+        .prefix(".fileforge-chain-")
+        .tempdir_in(&plan.destination)
+        .map_err(|_| filesystem::write_error())?;
+    let mut current = plan.source.clone();
+    let mut last = None;
+    for (index, step) in plan.recipe.steps.iter().enumerate() {
+        if stop() {
+            return Err(cancelled());
+        }
+        let directory = stage.path().join((index + 1).to_string());
+        std::fs::create_dir(&directory).map_err(|_| filesystem::write_error())?;
+        let directory = filesystem::directory(&directory)?;
+        let result = run_step(step, current, directory, tools, stop).map_err(|problem| {
+            Problem::new(
+                &problem.code,
+                &format!("Шаг {}. {}", index + 1, problem.message),
+            )
+        })?;
+        if stop() {
+            return Err(cancelled());
+        }
+        if let Some(previous) = last.replace(result) {
+            let Output { path, .. } = previous;
+            std::fs::remove_file(path).map_err(|_| filesystem::write_error())?;
+        }
+        current = last.as_ref().unwrap().path.clone();
+    }
+    Ok(Prepared {
+        _stage: stage,
+        output: last.ok_or_else(filesystem::write_error)?,
+    })
+}
+
+fn run_step(
+    step: &Step,
+    source: PathBuf,
+    destination: PathBuf,
+    tools: &pdf::Tools,
+    stop: &dyn Fn() -> bool,
+) -> Result<Output, Problem> {
+    match step {
+        Step::Image { options } => {
+            let input = engines::inspect(&source)?;
+            let conversion = Conversion {
+                source,
+                source_format: input.format,
+                input_bytes: input.bytes,
+                destination,
+                options: *options,
+                planned_suffix: Some(0),
+            };
+            let stage = engines::prepare(&conversion, stop)?.ok_or_else(pdf::cancelled)?;
+            let path = filesystem::publish(stage.file, &conversion)?
+                .ok_or_else(filesystem::write_error)?;
+            Ok(Output {
+                path,
+                bytes: stage.bytes,
+            })
+        }
+        Step::Pdf { paper, margin_mm } => {
+            let plan = pdf::Plan {
+                action: pdf::Action::Create {
+                    paper: *paper,
+                    margin_mm: *margin_mm,
+                },
+                inputs: vec![source],
+                destination,
+            };
+            pdf::prepare(tools, &plan, stop)?.publish(&plan)
+        }
+        Step::Data {
+            operation_id,
+            delimiter,
+        } => {
+            let plan = data::Plan {
+                source,
+                destination,
+                direction: data::direction(operation_id, *delimiter)?,
+                delimiter: *delimiter,
+            };
+            data::prepare(&plan, stop)?.publish(&plan)
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Replay {
+    version: u16,
+    inputs: Vec<PathBuf>,
+    directory: PathBuf,
+    action: ReplayAction,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "lowercase",
+    rename_all_fields = "camelCase"
+)]
+pub enum ReplayAction {
+    Image {
+        options: ImageOptions,
+    },
+    Pdf {
+        action: pdf::Action,
+    },
+    Document {
+        target: documents::Format,
+    },
+    Media {
+        request: media::Request,
+    },
+    Data {
+        operation_id: String,
+        delimiter: Option<data::Delimiter>,
+    },
+    Chain {
+        recipe: Recipe,
+    },
+}
+
+impl Replay {
+    pub fn new(inputs: Vec<PathBuf>, directory: PathBuf, action: ReplayAction) -> Self {
+        Self {
+            version: VERSION,
+            inputs,
+            directory,
+            action,
+        }
+    }
+
+    pub fn submit(
+        self,
+        queue: &Queue,
+        tools: Arc<pdf::Tools>,
+        notify: Notify,
+    ) -> Result<i64, Problem> {
+        if self.version != VERSION
+            || self.inputs.is_empty()
+            || self.inputs.len() > selection::MAX_INPUTS
+        {
+            return Err(Problem::new(
+                "replay_version",
+                "Эта запись истории не поддерживает повтор.",
+            ));
+        }
+        let directory = filesystem::directory(&self.directory)?;
+        let paths = self
+            .inputs
+            .iter()
+            .map(|input| {
+                let path = filesystem::local_path(input)?;
+                if path != *input || !path.is_file() {
+                    return Err(Problem::new(
+                        "replay_input",
+                        "Исходный файл изменил расположение или недоступен.",
+                    ));
+                }
+                Ok(path)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if paths.iter().collect::<HashSet<_>>().len() != paths.len() {
+            return Err(Problem::new(
+                "replay_input",
+                "В истории повторяется один исходный файл.",
+            ));
+        }
+        let selection = Selection::default();
+        let ids: Vec<_> = selection
+            .register(&paths)
+            .files
+            .into_iter()
+            .map(|file| file.id)
+            .collect();
+        let one = || {
+            if paths.len() == 1 {
+                Ok(&paths[0])
+            } else {
+                Err(Problem::new(
+                    "replay_input",
+                    "Для этой операции нужен один исходный файл.",
+                ))
+            }
+        };
+        match self.action {
+            ReplayAction::Image { options } => {
+                let request = BatchRequest {
+                    operation_id: "image.convert".into(),
+                    inputs: ids,
+                    use_saved_directory: true,
+                    options,
+                };
+                let (preview, plans) =
+                    selection::build_plan(&selection, &request, Some(&directory))?;
+                if let Some(error) = preview.entries.into_iter().find_map(|entry| entry.error) {
+                    return Err(error);
+                }
+                queue.submit(plans, notify)
+            }
+            ReplayAction::Pdf { action } => {
+                let request = pdf::Request {
+                    inputs: ids,
+                    use_saved_directory: true,
+                    action,
+                };
+                queue.submit_pdf(
+                    tools,
+                    pdf::plan(&selection, request, Some(&directory))?,
+                    notify,
+                )
+            }
+            ReplayAction::Document { target } => {
+                let request = documents::Request {
+                    inputs: ids,
+                    use_saved_directory: false,
+                    target,
+                };
+                let mut plans = documents::plan(&selection, &queue.storage, request)?;
+                for plan in &mut plans {
+                    plan.destination.clone_from(&directory);
+                }
+                queue.submit_documents(plans, notify)
+            }
+            ReplayAction::Media { mut request } => {
+                request.use_saved_directory = false;
+                let mut plan = media::plan(&queue.storage, one()?, request)?;
+                plan.destination = directory;
+                queue.submit_media(plan, notify)
+            }
+            ReplayAction::Data {
+                operation_id,
+                delimiter,
+            } => {
+                one()?;
+                let request = data::Request {
+                    input: ids[0],
+                    use_saved_directory: false,
+                    operation_id,
+                    delimiter,
+                };
+                let mut plan = data::plan(&selection, &queue.storage, request)?;
+                plan.destination = directory;
+                queue.submit_data(plan, notify)
+            }
+            ReplayAction::Chain { recipe } => {
+                queue.submit_recipe(tools, plan(one()?, Some(&directory), recipe)?, notify)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

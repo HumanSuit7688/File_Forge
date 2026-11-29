@@ -4,7 +4,11 @@ import type {
   BatchRequest,
   DataRequest,
   Job,
+  Parallelism,
+  Preset,
   Preview,
+  Recipe,
+  RecipeRequest,
   RegisteredOperation,
   SelectionUpdate,
   Settings,
@@ -19,6 +23,21 @@ export const ipc = {
   chooseInputs: () => invoke<SelectionUpdate | null>("pick_inputs"),
   chooseDirectory: () => invoke<Settings | null>("pick_directory"),
   chooseData: () => invoke<SelectionUpdate | null>("pick_data_file"),
+  chooseRecipeInput: () => invoke<SelectionUpdate | null>("pick_recipe_input"),
+  previewRecipe: (request: RecipeRequest) =>
+    invoke<string>("preview_recipe", { request }),
+  submitRecipe: (request: RecipeRequest) =>
+    invoke<number>("submit_recipe", { request }),
+  presets: () => invoke<Preset[]>("presets"),
+  savePreset: (name: string, recipe: Recipe) =>
+    invoke<number>("save_preset", { name, recipe }),
+  removePreset: (id: number) => invoke<void>("remove_preset", { id }),
+  repeatJob: (id: number) => invoke<number>("repeat_job", { id }),
+  setParallelism: (policy: Parallelism) =>
+    invoke<Settings>("set_parallelism", { policy }),
+  takeExplorerInputs: () => invoke<SelectionUpdate>("take_explorer_inputs"),
+  listenForExplorer: (receive: () => void) =>
+    listen("explorer-selection-ready", receive),
   submitData: (request: DataRequest) =>
     invoke<number>("submit_data", { request }),
   preview: (request: BatchRequest) =>
