@@ -1,5 +1,6 @@
 use crate::domain::{Conversion, Format, Operation, Problem};
 use crate::filesystem;
+use base64::Engine as _;
 use image::codecs::{
     jpeg::{JpegDecoder, JpegEncoder},
     png::PngDecoder,
@@ -7,7 +8,7 @@ use image::codecs::{
 };
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Rgb, RgbImage};
 use std::fs::File;
-use std::io::{BufReader, BufWriter, Write};
+use std::io::{BufReader, BufWriter, Cursor, Write};
 use std::path::Path;
 use tempfile::NamedTempFile;
 
@@ -155,6 +156,20 @@ pub fn decode_for_pdf(path: &Path) -> Result<RgbImage, Problem> {
     let mut image = DynamicImage::from_decoder(decoder).map_err(image_error)?;
     image.apply_orientation(orientation);
     Ok(flatten(image, [255; 3]))
+}
+
+pub fn thumbnail(path: &Path) -> Result<String, Problem> {
+    let path = filesystem::local_path(path)?;
+    let (_, _, mut decoder) = decoder(&path)?;
+    let orientation = decoder.orientation().map_err(image_error)?;
+    let image = DynamicImage::from_decoder(decoder).map_err(image_error)?;
+    let mut thumbnail = image.thumbnail(image.width().min(560), image.height().min(560));
+    thumbnail.apply_orientation(orientation);
+    let mut bytes = Cursor::new(Vec::new());
+    DynamicImage::ImageRgba8(thumbnail.into_rgba8())
+        .write_to(&mut bytes, ImageFormat::Png)
+        .map_err(image_error)?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(bytes.into_inner()))
 }
 
 pub fn prepare(plan: &Conversion, cancelled: impl Fn() -> bool) -> Result<Option<Staged>, Problem> {

@@ -13,6 +13,26 @@ fn fixture(path: &Path, format: ImageFormat) {
     image.save_with_format(path, format).unwrap();
 }
 
+#[test]
+fn thumbnail_preserves_transparency_and_limits_dimensions() {
+    use base64::Engine as _;
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("Прозрачный эскиз.png");
+    DynamicImage::new_rgba8(840, 420).save(&path).unwrap();
+    let original = fs::read(&path).unwrap();
+    let png = crate::engines::thumbnail(&path).unwrap();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(png)
+        .unwrap();
+    let decoded = image::load_from_memory_with_format(&bytes, ImageFormat::Png).unwrap();
+    assert_eq!(decoded.dimensions(), (560, 280));
+    assert_eq!(decoded.get_pixel(0, 0).0[3], 0);
+    assert_eq!(fs::read(&path).unwrap(), original);
+    fs::write(&path, b"not a PNG").unwrap();
+    assert!(crate::engines::thumbnail(&path).is_err());
+}
+
 fn request(
     selection: &Selection,
     paths: &[PathBuf],

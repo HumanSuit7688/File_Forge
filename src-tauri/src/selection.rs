@@ -1,5 +1,5 @@
 use crate::domain::{BatchRequest, Conversion, Format, Problem};
-use crate::{data, documents, engines, filesystem, media};
+use crate::{archives, data, documents, engines, filesystem, media};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -23,6 +23,7 @@ pub enum FileCategory {
     Documents,
     Media,
     Data,
+    Archive,
     Unsupported,
 }
 
@@ -38,6 +39,7 @@ fn category(path: &Path) -> FileCategory {
         _ if documents::Format::from_path(path).is_some() => FileCategory::Documents,
         _ if data::Format::from_path(path).is_some() => FileCategory::Data,
         other if media::EXTENSIONS.contains(&other) => FileCategory::Media,
+        _ if archives::supported(path) => FileCategory::Archive,
         _ => FileCategory::Unsupported,
     }
 }

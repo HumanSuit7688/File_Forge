@@ -1,3 +1,4 @@
+mod spreadsheets;
 mod structured;
 mod table;
 #[cfg(test)]
@@ -21,7 +22,7 @@ use table::Table;
 
 const MAX_INPUT: u64 = 4 * 1024 * 1024;
 const MAX_RESULT: u64 = 16 * 1024 * 1024;
-pub const EXTENSIONS: &[&str] = &["csv", "json", "yaml", "yml"];
+pub const EXTENSIONS: &[&str] = &["csv", "json", "yaml", "yml", "xls", "xlsx", "ods"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -29,6 +30,9 @@ pub enum Format {
     Csv,
     Json,
     Yaml,
+    Xls,
+    Xlsx,
+    Ods,
 }
 
 impl Format {
@@ -37,7 +41,14 @@ impl Format {
             Self::Csv => "csv",
             Self::Json => "json",
             Self::Yaml => "yaml",
+            Self::Xls => "xls",
+            Self::Xlsx => "xlsx",
+            Self::Ods => "ods",
         }
+    }
+
+    pub(crate) fn workbook(self) -> bool {
+        matches!(self, Self::Xls | Self::Xlsx | Self::Ods)
     }
 
     pub(crate) fn from_path(path: &Path) -> Option<Self> {
@@ -45,6 +56,9 @@ impl Format {
             "csv" => Some(Self::Csv),
             "json" => Some(Self::Json),
             "yaml" | "yml" => Some(Self::Yaml),
+            "xls" => Some(Self::Xls),
+            "xlsx" => Some(Self::Xlsx),
+            "ods" => Some(Self::Ods),
             _ => None,
         }
     }
@@ -89,6 +103,34 @@ pub const DIRECTIONS: &[Direction] = &[
         input: Format::Yaml,
         output: Format::Json,
     },
+    Direction {
+        id: "data.xls-to-csv",
+        title: "XLS → CSV",
+        engine_id: "libreoffice",
+        input: Format::Xls,
+        output: Format::Csv,
+    },
+    Direction {
+        id: "data.xlsx-to-csv",
+        title: "XLSX → CSV",
+        engine_id: "libreoffice",
+        input: Format::Xlsx,
+        output: Format::Csv,
+    },
+    Direction {
+        id: "data.ods-to-csv",
+        title: "ODS → CSV",
+        engine_id: "libreoffice",
+        input: Format::Ods,
+        output: Format::Csv,
+    },
+    Direction {
+        id: "data.csv-to-xlsx",
+        title: "CSV → XLSX",
+        engine_id: "rust.xlsx",
+        input: Format::Csv,
+        output: Format::Xlsx,
+    },
 ];
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -115,6 +157,8 @@ pub struct Request {
     pub operation_id: String,
     pub input: u64,
     pub delimiter: Option<Delimiter>,
+    #[serde(default)]
+    pub sheet: Option<u16>,
     pub use_saved_directory: bool,
 }
 
@@ -123,6 +167,7 @@ pub struct Plan {
     pub direction: Direction,
     pub destination: PathBuf,
     pub delimiter: Option<Delimiter>,
+    pub sheet: Option<u16>,
 }
 
 pub(crate) fn direction(id: &str, delimiter: Option<Delimiter>) -> Result<Direction, Problem> {
@@ -146,8 +191,19 @@ pub(crate) fn direction(id: &str, delimiter: Option<Delimiter>) -> Result<Direct
     Ok(direction)
 }
 
+pub(crate) fn check_sheet(direction: Direction, sheet: Option<u16>) -> Result<(), Problem> {
+    if direction.input.workbook() != sheet.is_some() || sheet == Some(0) {
+        return Err(Problem::new(
+            "data_sheet",
+            "Укажите номер листа, начиная с 1.",
+        ));
+    }
+    Ok(())
+}
+
 pub fn plan(selection: &Selection, storage: &Storage, request: Request) -> Result<Plan, Problem> {
     let direction = direction(&request.operation_id, request.delimiter)?;
+    check_sheet(direction, request.sheet)?;
     let source = selection
         .paths(&[request.input])?
         .pop()
@@ -177,6 +233,7 @@ pub fn plan(selection: &Selection, storage: &Storage, request: Request) -> Resul
         destination,
         direction,
         delimiter: request.delimiter,
+        sheet: request.sheet,
     })
 }
 
@@ -268,6 +325,10 @@ fn parse(
         Format::Csv => Table::read(text, delimiter.unwrap().byte(), control).map(Contents::Rows),
         Format::Json => structured::from_json(text).map(Contents::Structured),
         Format::Yaml => structured::from_yaml(text).map(Contents::Structured),
+        _ => Err(Problem::new(
+            "data_format",
+            "Для таблиц используйте преобразование в CSV.",
+        )),
     }
 }
 
@@ -301,6 +362,17 @@ fn size_limit() -> Problem {
     )
 }
 
+pub fn prepare_with_storage(
+    plan: &Plan,
+    storage: &Storage,
+    stop: &dyn Fn() -> bool,
+) -> Result<Prepared, Problem> {
+    if plan.direction.input.workbook() {
+        return spreadsheets::export_csv(plan, storage, stop);
+    }
+    prepare(plan, stop)
+}
+
 pub fn prepare(plan: &Plan, stop: &dyn Fn() -> bool) -> Result<Prepared, Problem> {
     let control = Control {
         stop,
@@ -314,6 +386,9 @@ pub fn prepare(plan: &Plan, stop: &dyn Fn() -> bool) -> Result<Prepared, Problem
             "data_path",
             "Расположение исходного файла или папки изменилось.",
         ));
+    }
+    if plan.direction.output == Format::Xlsx {
+        return spreadsheets::export_xlsx(plan, &control);
     }
     let input = load(&plan.source, MAX_INPUT)?;
     let input_contents = parse(&input, plan.direction.input, plan.delimiter, &control)?;

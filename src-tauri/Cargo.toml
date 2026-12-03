@@ -1,6 +1,6 @@
 [package]
 name = "fileforge"
-version = "1.0.0-rc.3"
+version = "1.0.0-rc.4"
 edition = "2021"
 publish = false
 build = "build.rs"
@@ -13,6 +13,11 @@ tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 csv = "1.4"
+calamine = "0.36.1"
+rust_xlsxwriter = "0.96"
+flate2 = "1"
+tar = "0.4.46"
+sevenz-rust2 = { version = "0.27", default-features = false, features = ["compress"] }
 serde-saphyr = { version = "2.2", default-features = false, features = ["deserialize", "serialize"] }
 tokio = { version = "1", features = ["sync", "rt", "macros", "time"] }
 tracing = "0.1"

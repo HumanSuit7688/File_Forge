@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { FolderOpen, ImagePlus, X } from "lucide-react";
+import { FileImage, FolderOpen, ImagePlus, Play, Plus, X } from "lucide-react";
 import { Button } from "./components/ui/button";
 import { Card } from "./components/ui/card";
 import { ipc } from "./lib/ipc";
@@ -27,6 +27,7 @@ interface Props {
   updateSettings: (settings: Settings) => void;
   onSubmit: () => void;
   incoming?: SelectionUpdate;
+  visible: boolean;
 }
 
 export function Converter({
@@ -35,6 +36,7 @@ export function Converter({
   updateSettings,
   onSubmit,
   incoming,
+  visible,
 }: Props) {
   const [files, setFiles] = useState<SelectedFile[]>(incoming?.files ?? []);
   const [target, setTarget] = useState<Format>("jpeg");
@@ -47,6 +49,12 @@ export function Converter({
   );
   const [message, setMessage] = useState("");
   const [limit, setLimit] = useState(false);
+  const [selectedId, setSelectedId] = useState<number>();
+  const [thumbnail, setThumbnail] = useState<{
+    id: number;
+    png?: string;
+    error?: string;
+  }>();
   const [result, setResult] = useState<{
     request: BatchRequest;
     directory: string | null;
@@ -85,6 +93,10 @@ export function Converter({
       : undefined;
   const preview = current?.preview;
   const previewError = current?.error;
+  const selected = files.find((file) => file.id === selectedId) ?? files[0];
+  const activeId = selected?.id;
+  const activeEntry = preview?.entries.find((entry) => entry.id === activeId);
+  const activeThumbnail = thumbnail?.id === activeId ? thumbnail : undefined;
 
   function addFiles(update: SelectionUpdate) {
     setLimit(update.truncated);
@@ -122,6 +134,25 @@ export function Converter({
     };
   }, [request, directory]);
 
+  useEffect(() => {
+    if (!visible || activeId === undefined) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      void ipc.imageThumbnail(activeId).then(
+        (png) => {
+          if (active) setThumbnail({ id: activeId, png });
+        },
+        (error) => {
+          if (active) setThumbnail({ id: activeId, error: errorText(error) });
+        },
+      );
+    }, 160);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [activeId, visible]);
+
   async function act(
     kind: "files" | "directory" | "submit",
     perform: () => Promise<void>,
@@ -137,26 +168,28 @@ export function Converter({
     }
   }
 
+  function chooseInputs() {
+    return act("files", async () => {
+      const picked = await ipc.chooseInputs();
+      if (picked) addFiles(picked);
+    });
+  }
+
   return (
     <div className="converter">
-      <Card className="dropzone">
-        <span className="empty-icon">
-          <ImagePlus size={26} />
-        </span>
-        <h2>Добавьте изображения</h2>
-        <p>Форматы изображений — PNG, JPEG и WebP.</p>
-        <Button
-          disabled={action !== null}
-          onClick={() =>
-            void act("files", async () => {
-              const selected = await ipc.chooseInputs();
-              if (selected) addFiles(selected);
-            })
-          }
-        >
-          Выбрать файлы
-        </Button>
-      </Card>
+      {!selected && (
+        <div className="home-dropzone">
+          <ImagePlus size={42} strokeWidth={1.7} aria-hidden="true" />
+          <h2>Добавьте изображения</h2>
+          <p className="muted">Перетащите сюда PNG, JPEG или WebP.</p>
+          <Button
+            disabled={action !== null}
+            onClick={() => void chooseInputs()}
+          >
+            Выбрать файлы
+          </Button>
+        </div>
+      )}
       {message && (
         <p role="alert" className="notice">
           {message}
@@ -167,9 +200,104 @@ export function Converter({
           В пакет можно добавить до 100 файлов.
         </p>
       )}
-      {files.length > 0 && (
-        <>
-          <Card className="settings-card">
+      {selected && (
+        <div className="perron-grid image-grid">
+          <section
+            className="image-files"
+            aria-labelledby="image-files-heading"
+          >
+            <div className="image-toolbar">
+              <Button
+                className="accent-outline"
+                variant="outline"
+                disabled={action !== null}
+                onClick={() => void chooseInputs()}
+              >
+                <Plus size={17} aria-hidden="true" /> Добавить файлы
+              </Button>
+              <button
+                className="text-button"
+                disabled={action !== null}
+                onClick={() => {
+                  setFiles([]);
+                  setLimit(false);
+                }}
+              >
+                Очистить список
+              </button>
+            </div>
+            <Card>
+              <div className="image-list-head">
+                <h2 id="image-files-heading">Исходные файлы</h2>
+                <span>{files.length}</span>
+              </div>
+              <ul className="rows image-rows">
+                {files.map((file) => {
+                  const entry = preview?.entries.find(
+                    (item) => item.id === file.id,
+                  );
+                  return (
+                    <li key={file.id}>
+                      <button
+                        className="file-choice"
+                        aria-pressed={activeId === file.id}
+                        onClick={() => setSelectedId(file.id)}
+                      >
+                        <span className="image-row-icon">
+                          {file.id === activeId && activeThumbnail?.png ? (
+                            <img
+                              alt=""
+                              src={`data:image/png;base64,${activeThumbnail.png}`}
+                            />
+                          ) : (
+                            <FileImage size={22} aria-hidden="true" />
+                          )}
+                        </span>
+                        <span className="job-name">
+                          <strong title={file.path}>{file.name}</strong>
+                          {entry?.error && (
+                            <span className="problem">
+                              {entry.error.message}
+                            </span>
+                          )}
+                          {entry?.outputPath && (
+                            <span className="path" title={entry.outputPath}>
+                              {entry.skip ? "Имя занято · " : "→ "}
+                              {entry.outputPath}
+                            </span>
+                          )}
+                          {entry?.alphaToBackground && !entry.skip && (
+                            <small>
+                              Фон прозрачности {background.toUpperCase()}
+                            </small>
+                          )}
+                          {entry?.reduceDepth && !entry.skip && (
+                            <small>
+                              Глубина цвета уменьшится до 8 бит на канал.
+                            </small>
+                          )}
+                        </span>
+                      </button>
+                      <button
+                        className="icon-button"
+                        aria-label={`Убрать ${file.name}`}
+                        disabled={action !== null}
+                        onClick={() => {
+                          setFiles((previous) =>
+                            previous.filter((item) => item.id !== file.id),
+                          );
+                          setLimit(false);
+                        }}
+                      >
+                        <X size={17} aria-hidden="true" />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </Card>
+          </section>
+          <Card className="settings-card image-inspector">
             <h2>Параметры сохранения</h2>
             <div className="form-grid">
               <label>
@@ -185,32 +313,46 @@ export function Converter({
                   ))}
                 </select>
               </label>
-              <label>
-                Если имя занято
-                <select
-                  value={conflict}
-                  onChange={(event) =>
-                    setConflict(event.target.value as ImageOptions["conflict"])
-                  }
-                >
-                  <option value="suffix">Добавить суффикс</option>
-                  <option value="skip">Пропустить файл</option>
-                </select>
-              </label>
               {target === "jpeg" && (
-                <>
-                  <label>
-                    Качество JPEG <output>{quality}</output>
-                    <input
-                      type="range"
-                      min="1"
-                      max="100"
-                      value={quality}
-                      onChange={(event) =>
-                        setQuality(Number(event.target.value))
-                      }
-                    />
-                  </label>
+                <label>
+                  <span className="quality-label">
+                    Качество JPEG <output>{quality}%</output>
+                  </span>
+                  <input
+                    type="range"
+                    min="1"
+                    max="100"
+                    value={quality}
+                    onChange={(event) => setQuality(Number(event.target.value))}
+                  />
+                </label>
+              )}
+            </div>
+            {target === "webp" && (
+              <p className="muted">
+                WebP сохраняется в режиме сжатия без потерь.
+              </p>
+            )}
+            <details className="image-options">
+              <summary>
+                {target === "jpeg" ? "Папка, фон и имена" : "Папка и имена"}
+              </summary>
+              <div className="form-grid">
+                <label>
+                  Если имя занято
+                  <select
+                    value={conflict}
+                    onChange={(event) =>
+                      setConflict(
+                        event.target.value as ImageOptions["conflict"],
+                      )
+                    }
+                  >
+                    <option value="suffix">Добавить суффикс</option>
+                    <option value="skip">Пропустить файл</option>
+                  </select>
+                </label>
+                {target === "jpeg" && (
                   <label>
                     Фон прозрачности
                     <input
@@ -219,63 +361,65 @@ export function Converter({
                       onChange={(event) => setBackground(event.target.value)}
                     />
                   </label>
-                </>
-              )}
-            </div>
-            {target === "webp" && (
-              <p className="muted">
-                WebP сохраняется в режиме сжатия без потерь.
-              </p>
-            )}
-            <div className="destination">
-              <label>
-                Папка результата
-                <select
-                  value={savedDirectory ? "chosen" : "source"}
-                  onChange={(event) =>
-                    setSavedDirectory(event.target.value === "chosen")
+                )}
+              </div>
+              <div className="destination">
+                <label>
+                  Папка результата
+                  <select
+                    value={savedDirectory ? "chosen" : "source"}
+                    onChange={(event) =>
+                      setSavedDirectory(event.target.value === "chosen")
+                    }
+                  >
+                    <option value="source">Рядом с исходными файлами</option>
+                    {directory && (
+                      <option value="chosen">Выбранная папка</option>
+                    )}
+                  </select>
+                </label>
+                <Button
+                  variant="outline"
+                  disabled={action !== null}
+                  onClick={() =>
+                    void act("directory", async () => {
+                      const updated = await ipc.chooseDirectory();
+                      if (updated) {
+                        updateSettings(updated);
+                        setSavedDirectory(true);
+                      }
+                    })
                   }
                 >
-                  <option value="source">Рядом с исходными файлами</option>
-                  {directory && <option value="chosen">Выбранная папка</option>}
-                </select>
-              </label>
-              <Button
-                variant="outline"
-                disabled={action !== null}
-                onClick={() =>
-                  void act("directory", async () => {
-                    const updated = await ipc.chooseDirectory();
-                    if (updated) {
-                      updateSettings(updated);
-                      setSavedDirectory(true);
+                  <FolderOpen size={16} /> Выбрать папку
+                </Button>
+              </div>
+              {savedDirectory && directory && (
+                <p className="path" title={directory}>
+                  {directory}
+                </p>
+              )}
+            </details>
+            <section aria-labelledby="preview-heading">
+              <h2 id="preview-heading">Предпросмотр</h2>
+              <div className="image-preview">
+                {activeThumbnail?.png ? (
+                  <img
+                    alt={`Эскиз ${selected.name}`}
+                    src={`data:image/png;base64,${activeThumbnail.png}`}
+                    style={
+                      activeEntry?.alphaToBackground
+                        ? { background }
+                        : undefined
                     }
-                  })
-                }
-              >
-                <FolderOpen size={16} /> Выбрать папку
-              </Button>
-            </div>
-            {savedDirectory && directory && (
-              <p className="path" title={directory}>
-                {directory}
-              </p>
-            )}
-          </Card>
-          <section aria-labelledby="preview-heading">
-            <div className="section-head">
-              <h2 id="preview-heading">Предпросмотр · {files.length}</h2>
-              <button
-                className="text-button"
-                onClick={() => {
-                  setFiles([]);
-                  setLimit(false);
-                }}
-              >
-                Очистить список
-              </button>
-            </div>
-            <Card>
+                  />
+                ) : (
+                  <div className="image-preview-empty">
+                    <FileImage size={24} aria-hidden="true" />
+                    <p>{activeThumbnail?.error ?? "Загружаем эскиз…"}</p>
+                  </div>
+                )}
+              </div>
               <p role="status" className="preview-summary">
                 {previewError ??
                   (preview
@@ -287,77 +431,34 @@ export function Converter({
                   Исходные метаданные не переносятся в результат.
                 </p>
               )}
-              <ul className="rows">
-                {files.map((file) => {
-                  const entry = preview?.entries.find(
-                    (item) => item.id === file.id,
-                  );
-                  return (
-                    <li key={file.id}>
-                      <div className="job-name">
-                        <strong title={file.path}>{file.name}</strong>
-                        {entry?.error && (
-                          <p className="problem">{entry.error.message}</p>
-                        )}
-                        {entry?.outputPath && (
-                          <p className="path" title={entry.outputPath}>
-                            {entry.skip ? "Имя занято · " : ""}
-                            {entry.outputPath}
-                          </p>
-                        )}
-                        {entry?.alphaToBackground && !entry.skip && (
-                          <small>
-                            Прозрачность заменится фоном{" "}
-                            {background.toUpperCase()}
-                          </small>
-                        )}
-                        {entry?.reduceDepth && !entry.skip && (
-                          <small>
-                            Глубина цвета уменьшится до 8 бит на канал.
-                          </small>
-                        )}
-                      </div>
-                      <button
-                        className="icon-button"
-                        aria-label={`Убрать ${file.name}`}
-                        onClick={() => {
-                          setFiles(files.filter((item) => item.id !== file.id));
-                          setLimit(false);
-                        }}
-                      >
-                        <X size={18} />
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </Card>
-            <div className="convert-footer">
-              <Button
-                disabled={
-                  !preview || preview.compatible === 0 || action !== null
-                }
-                onClick={() =>
-                  void act("submit", async () => {
-                    await ipc.submit(request);
-                    setResult(undefined);
-                    setFiles((current) =>
-                      current.filter(
-                        (file) => !request.inputs.includes(file.id),
-                      ),
-                    );
-                    setLimit(false);
-                    onSubmit();
-                  })
-                }
-              >
-                {action === "submit"
-                  ? "Добавляем в очередь…"
-                  : "Запустить конвертацию"}
-              </Button>
-            </div>
-          </section>
-        </>
+              <div className="convert-footer">
+                <Button
+                  disabled={
+                    !preview || preview.compatible === 0 || action !== null
+                  }
+                  onClick={() =>
+                    void act("submit", async () => {
+                      await ipc.submit(request);
+                      setResult(undefined);
+                      setFiles((current) =>
+                        current.filter(
+                          (file) => !request.inputs.includes(file.id),
+                        ),
+                      );
+                      setLimit(false);
+                      onSubmit();
+                    })
+                  }
+                >
+                  <Play size={16} aria-hidden="true" />
+                  {action === "submit"
+                    ? "Добавляем в очередь…"
+                    : "Запустить конвертацию"}
+                </Button>
+              </div>
+            </section>
+          </Card>
+        </div>
       )}
     </div>
   );

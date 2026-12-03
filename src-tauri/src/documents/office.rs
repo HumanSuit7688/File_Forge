@@ -20,6 +20,9 @@ const PROFILE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
     <prop oor:name="Field" oor:op="fuse"><value>false</value></prop>
     <prop oor:name="Chart" oor:op="fuse"><value>false</value></prop>
   </item>
+  <item oor:path="/org.openoffice.Office.Calc/Content/Update">
+    <prop oor:name="Link" oor:op="fuse"><value>1</value></prop>
+  </item>
   <item oor:path="/org.openoffice.Inet/Settings">
     <prop oor:name="ooInetProxyType" oor:op="fuse"><value>2</value></prop>
     <prop oor:name="ooInetHTTPProxyName" oor:op="fuse"><value>127.0.0.1</value></prop>
@@ -29,18 +32,29 @@ const PROFILE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
   </item>
 </oor:items>"#;
 
-pub fn run(
-    plan: &Plan,
-    root: &Path,
-    output: &Path,
-    stop: &dyn Fn() -> bool,
-) -> Result<(), Problem> {
+pub(crate) fn headless_args(root: &Path) -> Result<Vec<OsString>, Problem> {
     let profile = root.join("profile");
     let user = profile.join("user");
     fs::create_dir_all(&user).map_err(|_| filesystem::write_error())?;
     fs::write(user.join("registrymodifications.xcu"), PROFILE)
         .map_err(|_| filesystem::write_error())?;
     let uri = Url::from_directory_path(&profile).map_err(|_| filesystem::write_error())?;
+    Ok(vec![
+        format!("-env:UserInstallation={uri}").into(),
+        "--headless".into(),
+        "--nologo".into(),
+        "--nodefault".into(),
+        "--norestore".into(),
+        "--nofirststartwizard".into(),
+    ])
+}
+
+pub fn run(
+    plan: &Plan,
+    root: &Path,
+    output: &Path,
+    stop: &dyn Fn() -> bool,
+) -> Result<(), Problem> {
     let input = root.join(format!("input.{}", plan.source_format.extension()));
     if plan.source_format == Format::Txt {
         let text = fs::read_to_string(&plan.source).map_err(|_| super::formats::invalid())?;
@@ -57,14 +71,7 @@ pub fn run(
         _ => return Err(super::unsupported()),
     };
     let outdir = output.parent().ok_or_else(filesystem::write_error)?;
-    let mut args: Vec<OsString> = vec![
-        format!("-env:UserInstallation={uri}").into(),
-        "--headless".into(),
-        "--nologo".into(),
-        "--nodefault".into(),
-        "--norestore".into(),
-        "--nofirststartwizard".into(),
-    ];
+    let mut args = headless_args(root)?;
     if plan.source_format == Format::Txt {
         args.push("--infilter=Text (encoded):UTF8,LF,Courier New,ru-RU".into());
     }

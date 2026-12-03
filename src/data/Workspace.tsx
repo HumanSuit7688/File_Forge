@@ -39,6 +39,7 @@ export function DataWorkspace({
 }: Props) {
   const [file, setFile] = useState<SelectedFile | undefined>(incoming);
   const [selected, setSelected] = useState("");
+  const [sheet, setSheet] = useState(1);
   const [delimiter, setDelimiter] = useState<Delimiter>("semicolon");
   const [useDirectory, setUseDirectory] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -48,6 +49,8 @@ export function DataWorkspace({
     (item) => item.input === (extension === "yml" ? "yaml" : extension),
   );
   const direction = options.find((item) => item.id === selected) ?? options[0];
+  const workbook =
+    direction && ["xls", "xlsx", "ods"].includes(direction.input);
   const csv = direction?.input === "csv" || direction?.output === "csv";
 
   async function act(work: () => Promise<void>) {
@@ -76,7 +79,7 @@ export function DataWorkspace({
         {file ? (
           <h2 title={file.path}>{file.name}</h2>
         ) : (
-          <p>CSV, JSON и YAML в UTF-8 до 4 МиБ</p>
+          <p>XLS, XLSX, ODS, CSV, JSON и YAML</p>
         )}
         <Button
           disabled={busy}
@@ -126,7 +129,28 @@ export function DataWorkspace({
                 </select>
               </label>
             )}
-            {direction && <p className="muted">{guides[direction.id]}</p>}
+            {workbook && (
+              <label className="pdf-select">
+                Номер листа в книге
+                <input
+                  type="number"
+                  min={1}
+                  max={65535}
+                  value={sheet}
+                  disabled={busy}
+                  onChange={(event) => setSheet(Number(event.target.value))}
+                />
+              </label>
+            )}
+            {direction && (
+              <p className="muted">
+                {workbook
+                  ? "CSV содержит значения одного листа. Формулы, оформление и другие листы теряются."
+                  : direction.output === "xlsx"
+                    ? "Каждая ячейка CSV переносится как текст, включая ведущие нули. Первая строка остаётся первой строкой листа."
+                    : guides[direction.id]}
+              </p>
+            )}
             <div className="destination">
               <label>
                 Папка результата
@@ -161,7 +185,14 @@ export function DataWorkspace({
           </Card>
           <div className="convert-footer">
             <Button
-              disabled={busy || !direction}
+              disabled={
+                busy ||
+                !direction ||
+                Boolean(
+                  workbook &&
+                  (!Number.isInteger(sheet) || sheet < 1 || sheet > 65535),
+                )
+              }
               onClick={() =>
                 void act(async () => {
                   if (!direction) return;
@@ -169,6 +200,7 @@ export function DataWorkspace({
                     operationId: direction.id,
                     input: file.id,
                     delimiter: csv ? delimiter : null,
+                    sheet: workbook ? sheet : null,
                     useSavedDirectory: Boolean(useDirectory && directory),
                   });
                   onSubmit();

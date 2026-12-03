@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import type {
   BatchRequest,
   DataRequest,
+  ArchiveRequest,
   Job,
   Parallelism,
   Preset,
@@ -23,6 +24,8 @@ export const ipc = {
   operations: () => invoke<RegisteredOperation[]>("list_operations"),
   snapshot: () => invoke<Snapshot>("queue_snapshot"),
   chooseInputs: () => invoke<SelectionUpdate | null>("pick_inputs"),
+  submitArchive: (request: ArchiveRequest) =>
+    invoke<number>("submit_archive", { request }),
   chooseAnyFiles: () => invoke<SelectionUpdate | null>("pick_any_files"),
   chooseDirectory: () => invoke<Settings | null>("pick_directory"),
   chooseData: () => invoke<SelectionUpdate | null>("pick_data_file"),
@@ -45,6 +48,7 @@ export const ipc = {
     invoke<number>("submit_data", { request }),
   preview: (request: BatchRequest) =>
     invoke<Preview>("preview_batch", { request }),
+  imageThumbnail: (id: number) => invoke<string>("image_thumbnail", { id }),
   submit: (request: BatchRequest) =>
     invoke<number>("submit_batch", { request }),
   cancel: (id: number) => invoke<void>("cancel_job", { id }),

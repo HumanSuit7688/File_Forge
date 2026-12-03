@@ -2,19 +2,22 @@ use crate::domain::{BatchRequest, Job, Operation, Problem, Snapshot};
 use crate::queue::{Notify, Queue};
 use crate::selection::{self, Preview, Selection, SelectionUpdate};
 use crate::storage::{Parallelism, Settings};
-use crate::{automation, data, documents, engines, explorer, filesystem, licenses, media, pdf};
+use crate::{
+    archives, automation, data, documents, engines, explorer, filesystem, licenses, media, pdf,
+};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State, Window};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, Semaphore};
 
 pub struct AppState {
     pub queue: Result<Queue, Problem>,
     pub selection: Arc<Selection>,
     pub pdf: Arc<pdf::Tools>,
+    pub image_thumbnails: Arc<Semaphore>,
     pub explorer: Arc<explorer::Inbox>,
 }
 
@@ -60,6 +63,7 @@ pub async fn license_text(id: licenses::Notice, app: AppHandle) -> Result<String
 pub enum RegisteredOperation {
     Image(Operation),
     Data(data::Direction),
+    Archive(archives::Operation),
 }
 
 #[tauri::command]
@@ -72,6 +76,11 @@ pub fn list_operations() -> Vec<RegisteredOperation> {
                 .iter()
                 .copied()
                 .map(RegisteredOperation::Data),
+        )
+        .chain(
+            archives::operations()
+                .into_iter()
+                .map(RegisteredOperation::Archive),
         )
         .collect()
 }
@@ -145,10 +154,10 @@ fn recipe_inputs(
     state: &AppState,
     request: &automation::Request,
 ) -> Result<(PathBuf, Vec<PathBuf>), Problem> {
-    if request.extra_inputs.len() >= pdf::MAX_INPUTS {
+    if request.extra_inputs.len() >= selection::MAX_INPUTS {
         return Err(Problem::new(
             "recipe_inputs",
-            "Выберите до 32 исходных файлов.",
+            "Выберите до 100 исходных файлов.",
         ));
     }
     let first = selected_path(state, request.input)?;
@@ -235,6 +244,21 @@ pub async fn set_parallelism(
     blocking(move || {
         queue.set_parallelism(policy, notify(app))?;
         queue.storage.settings()
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn submit_archive(
+    request: archives::Request,
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> Result<i64, Problem> {
+    let queue = state.queue.clone()?;
+    let selection = state.selection.clone();
+    blocking(move || {
+        let plan = archives::plan(&selection, &queue.storage, request)?;
+        queue.submit_archive(plan, notify(app))
     })
     .await
 }
@@ -456,6 +480,32 @@ fn selected_path(state: &AppState, id: u64) -> Result<std::path::PathBuf, Proble
         .next()
         .and_then(|(_, path)| path)
         .ok_or_else(|| Problem::new("pdf_input_missing", "Выберите исходный файл заново."))
+}
+
+#[tauri::command]
+pub async fn image_thumbnail(id: u64, state: State<'_, AppState>) -> Result<String, Problem> {
+    let path = state
+        .selection
+        .paths(&[id])?
+        .into_iter()
+        .find_map(|(_, path)| path)
+        .ok_or_else(|| Problem::new("expired_selection", "Добавьте файл заново."))?;
+    let permit = state
+        .image_thumbnails
+        .clone()
+        .acquire_owned()
+        .await
+        .map_err(|_| {
+            Problem::new(
+                "worker_error",
+                "Операция прервалась из-за внутренней ошибки.",
+            )
+        })?;
+    blocking(move || {
+        let _permit = permit;
+        engines::thumbnail(&path)
+    })
+    .await
 }
 
 #[tauri::command]

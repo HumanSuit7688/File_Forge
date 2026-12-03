@@ -1,3 +1,4 @@
+mod archives;
 mod automation;
 mod bundled_engines;
 mod commands;
@@ -61,6 +62,7 @@ pub fn run() {
                 selection: Default::default(),
                 explorer: inbox,
                 pdf: Arc::new(pdf::Tools::new(resources.join("pdf-engines"))),
+                image_thumbnails: Arc::new(tokio::sync::Semaphore::new(1)),
             });
             Ok(())
         })
@@ -87,6 +89,7 @@ pub fn run() {
             commands::pick_any_files,
             commands::pick_directory,
             commands::preview_batch,
+            commands::image_thumbnail,
             commands::submit_batch,
             commands::cancel_job,
             commands::show_result,
@@ -115,6 +118,7 @@ pub fn run() {
             commands::submit_media,
             commands::pick_data_file,
             commands::submit_data,
+            commands::submit_archive,
             commands::take_explorer_inputs,
             commands::pick_recipe_input,
             commands::preview_recipe,

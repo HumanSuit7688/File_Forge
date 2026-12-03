@@ -19,6 +19,7 @@ fn data(id: &str, delimiter: Option<data::Delimiter>) -> Step {
     Step::Data {
         operation_id: id.into(),
         delimiter,
+        sheet: None,
     }
 }
 
@@ -52,7 +53,7 @@ fn intake_classifies_all_workspaces_and_keeps_unknown_files() {
         "Акт.DOCX",
         "Ролик.MKV",
         "Таблица.CSV",
-        "Архив.zip",
+        "Неизвестный.bin",
     ]
     .map(PathBuf::from);
     let update = serde_json::to_value(selection.register(&paths)).unwrap();

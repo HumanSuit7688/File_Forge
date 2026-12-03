@@ -15,7 +15,7 @@ import { ipc } from "./lib/ipc";
 import { errorText } from "./lib/use-workspace";
 import type { Job } from "./types";
 
-const statusText: Record<Job["status"], string> = {
+export const jobStatusLabels: Record<Job["status"], string> = {
   queued: "В очереди",
   running: "Выполняется",
   cancelling: "Отменяется",
@@ -173,7 +173,7 @@ export function Jobs({
                       ) : (
                         <Clock3 size={15} />
                       )}
-                      {statusText[job.status]}
+                      {jobStatusLabels[job.status]}
                     </span>
                     {(job.status === "queued" || job.status === "running") && (
                       <Button

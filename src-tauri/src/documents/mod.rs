@@ -1,6 +1,6 @@
 mod engine;
 mod formats;
-mod office;
+pub(crate) mod office;
 mod pandoc;
 #[cfg(test)]
 mod tests;

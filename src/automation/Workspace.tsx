@@ -8,6 +8,7 @@ import { errorText } from "../lib/use-workspace";
 import { extraOptions, follows, key } from "./operations";
 import { StepFields } from "./StepFields";
 import type {
+  ArchiveFormat,
   DataDirection,
   Delimiter,
   Format,
@@ -40,6 +41,7 @@ function dataStep(direction: DataDirection): RecipeStep {
   return {
     kind: "data",
     operationId: direction.id,
+    sheet: ["xls", "xlsx", "ods"].includes(direction.input) ? 1 : null,
     delimiter:
       direction.input === "csv" || direction.output === "csv"
         ? "semicolon"
@@ -82,7 +84,11 @@ export function AutomationWorkspace({
     [files, recipe, useDirectory, directory],
   );
   const first = recipe.steps[0];
+  const archiveCreate =
+    first.kind === "archive" && first.action.kind === "create";
+  const maxInputs = archiveCreate ? 100 : 32;
   const many =
+    archiveCreate ||
     first.kind === "pdf" ||
     (first.kind === "pdfaction" && first.action.kind === "merge");
   const preview =
@@ -410,6 +416,45 @@ export function AutomationWorkspace({
                   </select>
                 </label>
               )}
+              {step.kind === "data" && step.sheet != null && (
+                <label className="pdf-select">
+                  Номер листа в книге
+                  <input
+                    type="number"
+                    min={1}
+                    max={65535}
+                    value={step.sheet}
+                    onChange={(event) =>
+                      edit(index, {
+                        ...step,
+                        sheet: Number(event.target.value),
+                      })
+                    }
+                  />
+                </label>
+              )}
+              {step.kind === "archive" && step.action.kind === "create" && (
+                <label className="pdf-select">
+                  Формат архива
+                  <select
+                    value={step.action.format}
+                    onChange={(event) =>
+                      edit(index, {
+                        ...step,
+                        action: {
+                          kind: "create",
+                          format: event.target.value as ArchiveFormat,
+                        },
+                      })
+                    }
+                  >
+                    <option value="zip">ZIP</option>
+                    <option value="sevenz">7z</option>
+                    <option value="tar">TAR</option>
+                    <option value="targz">TAR.GZ</option>
+                  </select>
+                </label>
+              )}
               {(step.kind === "media" || step.kind === "pdfaction") && (
                 <StepFields
                   step={step}
@@ -511,8 +556,8 @@ export function AutomationWorkspace({
                 ? ipc.chooseAnyFiles()
                 : ipc.chooseRecipeInput());
               if (!selected?.files.length) return;
-              if (selected.truncated || selected.files.length > 32)
-                throw new Error("Выберите до 32 исходных файлов.");
+              if (selected.truncated || selected.files.length > maxInputs)
+                throw new Error(`Выберите до ${maxInputs} исходных файлов.`);
               setFiles(selected.files);
             })
           }

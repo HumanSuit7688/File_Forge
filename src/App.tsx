@@ -1,6 +1,8 @@
+import { ArchiveWorkspace } from "./archives/Workspace";
 import { useCallback, useEffect, useState } from "react";
 import {
   Braces,
+  Archive,
   ChevronRight,
   CircleAlert,
   FileStack,
@@ -9,6 +11,7 @@ import {
   FileText,
   History,
   Home,
+  Image,
   ListOrdered,
   Moon,
   Settings2,
@@ -16,8 +19,8 @@ import {
   Sun,
 } from "lucide-react";
 import { Button } from "./components/ui/button";
-import { Card } from "./components/ui/card";
 import { Converter } from "./Converter";
+import { HomeWorkspace } from "./HomeWorkspace";
 import { DataWorkspace } from "./data/Workspace";
 import { AutomationWorkspace } from "./automation/Workspace";
 import { SettingsPage } from "./automation/SettingsPage";
@@ -29,15 +32,6 @@ import { ipc } from "./lib/ipc";
 import { useWorkspace, errorText } from "./lib/use-workspace";
 import { useQueue } from "./stores/queue";
 import type { Job, SelectedFile, SelectionUpdate } from "./types";
-
-const destinations = {
-  image: "Изображения",
-  pdf: "PDF",
-  documents: "Документы",
-  media: "Видео и аудио",
-  data: "Данные",
-  unsupported: "Нет доступных операций",
-} satisfies Record<SelectedFile["category"], string>;
 
 function HistoryPage({ onRepeat }: { onRepeat: () => void }) {
   const [jobs, setJobs] = useState<Job[]>();
@@ -121,6 +115,12 @@ const pages = [
     title: "Работа с файлами",
     icon: Home,
   },
+  {
+    id: "image",
+    label: "Изображения",
+    title: "Конвертация изображений",
+    icon: Image,
+  },
   { id: "pdf", label: "PDF", title: "Работа с PDF", icon: FileText },
   {
     id: "documents",
@@ -129,6 +129,7 @@ const pages = [
     icon: Files,
   },
   { id: "media", label: "Видео и аудио", title: "Видео и аудио", icon: Film },
+  { id: "archive", label: "Архивы", title: "Работа с архивами", icon: Archive },
   { id: "data", label: "Данные", title: "Конвертация данных", icon: Braces },
   {
     id: "automation",
@@ -141,12 +142,15 @@ const pages = [
   { id: "settings", label: "Настройки", title: "Настройки", icon: Settings2 },
 ] as const;
 
+type Page = (typeof pages)[number]["id"];
+
 export function App() {
-  const [page, setPage] = useState<(typeof pages)[number]["id"]>("home");
+  const [page, setPage] = useState<Page>("home");
   const [pdfOpened, setPdfOpened] = useState(false);
   const [documentsOpened, setDocumentsOpened] = useState(false);
   const [mediaOpened, setMediaOpened] = useState(false);
   const [dataOpened, setDataOpened] = useState(false);
+  const [archiveOpened, setArchiveOpened] = useState(false);
   const [automationOpened, setAutomationOpened] = useState(false);
   const [systemDark, setSystemDark] = useState(
     () => matchMedia("(prefers-color-scheme: dark)").matches,
@@ -163,15 +167,31 @@ export function App() {
   const [intake, setIntake] = useState<SelectionUpdate>();
   const [images, setImages] = useState<SelectionUpdate>();
   const [incoming, setIncoming] = useState<
-    Partial<Record<"pdf" | "documents" | "media" | "data", SelectedFile[]>>
+    Partial<
+      Record<"pdf" | "documents" | "media" | "data" | "archive", SelectedFile[]>
+    >
   >({});
   const [fileError, setFileError] = useState("");
+  const finishedJobs = snapshot.jobs.filter(
+    (job) => job.finishedAt !== null,
+  ).length;
+
+  function openPage(next: Page) {
+    if (next === "pdf") setPdfOpened(true);
+    if (next === "documents") setDocumentsOpened(true);
+    if (next === "media") setMediaOpened(true);
+    if (next === "data") setDataOpened(true);
+    if (next === "archive") setArchiveOpened(true);
+    if (next === "automation") setAutomationOpened(true);
+    setPage(next);
+  }
+
   const openFiles = useCallback((files: SelectedFile[], truncated = false) => {
     const kind = files[0]?.category;
     if (!kind || kind === "unsupported") return;
     if (kind === "image") {
       setImages({ files, truncated });
-      setPage("home");
+      setPage("image");
       return;
     }
     setIncoming((previous) => ({ ...previous, [kind]: files }));
@@ -179,6 +199,7 @@ export function App() {
     if (kind === "documents") setDocumentsOpened(true);
     if (kind === "media") setMediaOpened(true);
     if (kind === "data") setDataOpened(true);
+    if (kind === "archive") setArchiveOpened(true);
     setPage(kind);
   }, []);
   const receive = useCallback(
@@ -268,25 +289,12 @@ export function App() {
         Перейти к содержимому
       </a>
       <aside className="rail">
-        <div className="brand">
-          <span>
-            <FileStack size={26} />
-          </span>
-          FileForge
-        </div>
         <nav aria-label="Навигация">
           {pages.map((item) => (
             <button
               key={item.id}
               aria-current={page === item.id ? "page" : undefined}
-              onClick={() => {
-                if (item.id === "pdf") setPdfOpened(true);
-                if (item.id === "documents") setDocumentsOpened(true);
-                if (item.id === "media") setMediaOpened(true);
-                if (item.id === "data") setDataOpened(true);
-                if (item.id === "automation") setAutomationOpened(true);
-                setPage(item.id);
-              }}
+              onClick={() => openPage(item.id)}
             >
               <item.icon />
               {item.label}
@@ -298,16 +306,20 @@ export function App() {
             {dark ? <Sun /> : <Moon />}
             {dark ? "Светлая тема" : "Тёмная тема"}
           </button>
-          <small>FileForge · 1.0.0-rc.3</small>
         </div>
       </aside>
       <div className="workspace">
         <header className="topbar">
-          <span>FileForge</span>
+          <div className="brand">
+            <span>
+              <FileStack size={17} aria-hidden="true" />
+            </span>
+            FileForge
+          </div>
           <ChevronRight size={14} />
           {current.label}
         </header>
-        <main id="workspace-main" tabIndex={-1}>
+        <main id="workspace-main" data-page={page} tabIndex={-1}>
           <h1>{current.title}</h1>
           {phase === "loading" && (
             <p role="status" className="notice">
@@ -339,82 +351,24 @@ export function App() {
                 </p>
               )}
               {page === "home" && (
-                <Card className="settings-card">
-                  <h2>Перетащите файлы в окно</h2>
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      void ipc.chooseAnyFiles().then(
-                        (update) => {
-                          if (update) receive(update);
-                        },
-                        (reason) => setFileError(errorText(reason)),
-                      );
-                    }}
-                  >
-                    Добавить файлы любых типов
-                  </Button>
-                  {intake && (
-                    <>
-                      {intake.truncated && (
-                        <p role="status">Показаны первые 100 файлов.</p>
-                      )}
-                      <div className="engine-actions">
-                        {(
-                          [
-                            ["image", 100],
-                            ["pdf", 32],
-                            ["documents", 50],
-                          ] as const
-                        ).map(([kind, limit]) => {
-                          const group = intake.files.filter(
-                            (file) => file.category === kind,
-                          );
-                          return (
-                            group.length > 1 &&
-                            group.length <= limit && (
-                              <Button
-                                key={kind}
-                                variant="outline"
-                                onClick={() => openFiles(group)}
-                              >
-                                {destinations[kind]} ({group.length})
-                              </Button>
-                            )
-                          );
-                        })}
-                      </div>
-                      <ul className="rows">
-                        {intake.files.map((file) => (
-                          <li key={file.id}>
-                            <div className="job-name">
-                              <strong>{file.name}</strong>
-                              <small>{destinations[file.category]}</small>
-                            </div>
-                            {file.category !== "unsupported" && (
-                              <Button
-                                variant="outline"
-                                aria-label={`Открыть ${file.name}`}
-                                onClick={() => openFiles([file])}
-                              >
-                                Открыть
-                              </Button>
-                            )}
-                          </li>
-                        ))}
-                      </ul>
-                    </>
-                  )}
-                </Card>
+                <HomeWorkspace
+                  intake={intake}
+                  finishedJobs={finishedJobs}
+                  imageAvailable={Boolean(imageOperation)}
+                  onReceive={receive}
+                  onOpenFiles={openFiles}
+                  onOpenPage={openPage}
+                />
               )}
               {imageOperation && (
-                <div hidden={page !== "home"}>
+                <div hidden={page !== "image"}>
                   <Converter
                     operation={imageOperation}
                     directory={settings.directory}
                     updateSettings={setSettings}
                     onSubmit={() => setPage("queue")}
                     incoming={images}
+                    visible={page === "image"}
                   />
                 </div>
               )}
@@ -455,6 +409,17 @@ export function App() {
                   <MediaWorkspace
                     key={mediaFile?.id}
                     incoming={mediaFile}
+                    directory={settings.directory}
+                    updateSettings={setSettings}
+                    onSubmit={() => setPage("queue")}
+                  />
+                </div>
+              )}
+              {archiveOpened && (
+                <div hidden={page !== "archive"}>
+                  <ArchiveWorkspace
+                    key={incoming.archive?.[0]?.id}
+                    incoming={incoming.archive?.[0]}
                     directory={settings.directory}
                     updateSettings={setSettings}
                     onSubmit={() => setPage("queue")}

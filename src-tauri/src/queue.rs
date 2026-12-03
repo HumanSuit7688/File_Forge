@@ -1,7 +1,7 @@
 use crate::automation::{self, Replay, ReplayAction};
 use crate::domain::{now_ms, Conversion, Job, Output, Problem, Snapshot, Status};
 use crate::storage::{Parallelism, Storage};
-use crate::{data, documents, engines, filesystem, media, pdf};
+use crate::{archives, data, documents, engines, filesystem, media, pdf};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -22,6 +22,7 @@ enum Work {
     Document(documents::Plan),
     Media(media::Plan),
     Data(data::Plan),
+    Archive(archives::Plan),
     Recipe(Arc<pdf::Tools>, automation::Plan),
 }
 
@@ -41,6 +42,7 @@ enum Staged {
     Document(documents::Prepared),
     Media(media::Prepared),
     Data(data::Prepared),
+    Archive(archives::Prepared),
     Recipe(automation::Prepared),
 }
 
@@ -208,9 +210,30 @@ impl Queue {
             ReplayAction::Data {
                 operation_id: plan.direction.id.into(),
                 delimiter: plan.delimiter,
+                sheet: plan.sheet,
             },
         ));
         self.enqueue(vec![job], vec![Work::Data(plan)], notify)
+    }
+
+    pub fn submit_archive(&self, plan: archives::Plan, notify: Notify) -> Result<i64, Problem> {
+        let name = format!(
+            "{} · {}",
+            plan.action.title(),
+            plan.inputs[0]
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+        );
+        let mut job = external_job(plan.action.id(), "rust.archive", name);
+        job.replay = Some(Replay::new(
+            plan.inputs.clone(),
+            plan.destination.clone(),
+            ReplayAction::Archive {
+                action: plan.action,
+            },
+        ));
+        self.enqueue(vec![job], vec![Work::Archive(plan)], notify)
     }
 
     pub fn submit_recipe(
@@ -412,44 +435,45 @@ impl Queue {
                     .iter()
                     .any(|job| job.id == id && job.status == Status::Cancelling)
             };
-            let prepared = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match &plan {
-                Work::Image(plan) if plan.planned_suffix.is_some() => {
-                    engines::prepare(plan, cancelled).map(|stage| stage.map(Staged::Image))
-                }
-                Work::Image(_) => Ok(None),
-                Work::Pdf(tools, plan) => {
-                    pdf::prepare(tools, plan, &cancelled).map(|stage| Some(Staged::Pdf(stage)))
-                }
-                Work::Document(plan) => {
-                    documents::prepare(plan, &cancelled).map(|stage| Some(Staged::Document(stage)))
-                }
-                Work::Data(plan) => {
-                    data::prepare(plan, &cancelled).map(|stage| Some(Staged::Data(stage)))
-                }
-                Work::Recipe(tools, plan) => {
-                    automation::prepare(tools, &self.storage, plan, &cancelled)
-                        .map(|stage| Some(Staged::Recipe(stage)))
-                }
-                Work::Media(plan) => media::prepare(plan, &cancelled, &mut |percent| {
-                    let snapshot = {
-                        let mut state = self.state.lock().unwrap();
-                        let job = find(&mut state, id).expect("active task exists");
-                        if job.status != Status::Running {
-                            return;
-                        }
-                        job.progress = Some(percent);
-                        changed(&mut state)
-                    };
-                    notify(&snapshot);
-                })
-                .map(|stage| Some(Staged::Media(stage))),
-            }))
-            .unwrap_or_else(|_| {
-                Err(Problem::new(
-                    "worker_error",
-                    "Обработка файла прервалась из-за внутренней ошибки.",
-                ))
-            });
+            let prepared =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match &plan {
+                    Work::Image(plan) if plan.planned_suffix.is_some() => {
+                        engines::prepare(plan, cancelled).map(|stage| stage.map(Staged::Image))
+                    }
+                    Work::Image(_) => Ok(None),
+                    Work::Pdf(tools, plan) => {
+                        pdf::prepare(tools, plan, &cancelled).map(|stage| Some(Staged::Pdf(stage)))
+                    }
+                    Work::Document(plan) => documents::prepare(plan, &cancelled)
+                        .map(|stage| Some(Staged::Document(stage))),
+                    Work::Data(plan) => data::prepare_with_storage(plan, &self.storage, &cancelled)
+                        .map(|stage| Some(Staged::Data(stage))),
+                    Work::Archive(plan) => archives::prepare(plan, &cancelled)
+                        .map(|stage| Some(Staged::Archive(stage))),
+                    Work::Recipe(tools, plan) => {
+                        automation::prepare(tools, &self.storage, plan, &cancelled)
+                            .map(|stage| Some(Staged::Recipe(stage)))
+                    }
+                    Work::Media(plan) => media::prepare(plan, &cancelled, &mut |percent| {
+                        let snapshot = {
+                            let mut state = self.state.lock().unwrap();
+                            let job = find(&mut state, id).expect("active task exists");
+                            if job.status != Status::Running {
+                                return;
+                            }
+                            job.progress = Some(percent);
+                            changed(&mut state)
+                        };
+                        notify(&snapshot);
+                    })
+                    .map(|stage| Some(Staged::Media(stage))),
+                }))
+                .unwrap_or_else(|_| {
+                    Err(Problem::new(
+                        "worker_error",
+                        "Обработка файла прервалась из-за внутренней ошибки.",
+                    ))
+                });
             let snapshot = {
                 // Cancellation and publication share the same lock so a published result always wins.
                 let mut state = self.state.lock().unwrap();
@@ -474,6 +498,9 @@ impl Queue {
                             stage.publish(plan).map(Some)
                         }
                         (Some(Staged::Media(stage)), Work::Media(plan)) => {
+                            stage.publish(plan).map(Some)
+                        }
+                        (Some(Staged::Archive(stage)), Work::Archive(plan)) => {
                             stage.publish(plan).map(Some)
                         }
                         (Some(Staged::Data(stage)), Work::Data(plan)) => {

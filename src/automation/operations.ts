@@ -9,6 +9,8 @@ export function key(step: RecipeStep): string {
       return step.operationId;
     case "document":
       return `document.${step.source}.${step.target}`;
+    case "archive":
+      return `archive.${step.action.kind}`;
     case "pdfaction":
       return `pdf.${step.action.kind}`;
     case "media":
@@ -73,6 +75,14 @@ export function extraOptions(
   documents: Direction[],
 ): { label: string; step: RecipeStep }[] {
   return [
+    {
+      label: "Создать архив",
+      step: { kind: "archive", action: { kind: "create", format: "zip" } },
+    },
+    {
+      label: "Распаковать архив",
+      step: { kind: "archive", action: { kind: "extract" } },
+    },
     ...documents.map(({ source, target }) => ({
       label: `${source === "markdown" ? "Markdown" : source.toUpperCase()} → ${target === "markdown" ? "Markdown" : target.toUpperCase()}`,
       step: { kind: "document" as const, source, target },
@@ -106,6 +116,14 @@ function format(
       ];
     case "media":
       return step.action.kind === "audio" ? "audio" : "video";
+    case "archive":
+      return step.action.kind === "create"
+        ? output
+          ? "archive"
+          : "anyFile"
+        : output
+          ? "folder"
+          : "archive";
     case "pdfaction": {
       if (!output) return "pdf";
       if (step.action.kind === "text") return "txt";
@@ -125,6 +143,9 @@ export function follows(
   const output = format(previous, true, directions);
   const input = format(next, false, directions);
   return Boolean(
-    output && (output === input || (output === "video" && input === "audio")),
+    output &&
+    (output === input ||
+      (output === "video" && input === "audio") ||
+      (input === "anyFile" && output !== "folder")),
   );
 }

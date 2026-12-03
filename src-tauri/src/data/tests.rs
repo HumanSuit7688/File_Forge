@@ -1,4 +1,98 @@
 use super::*;
+
+#[test]
+fn csv_to_xlsx_preserves_text_and_never_creates_formulas() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("Таблица.csv");
+    let input = "Имя;Код;Текст\r\nЛена;0007;=1+1\r\n";
+    fs::write(&source, input).unwrap();
+    let storage = Storage::open(&dir.path().join("test.sqlite3")).unwrap();
+    let (prepared, plan) = run(&storage, &source, "data.csv-to-xlsx", Some("semicolon")).unwrap();
+    let result = prepared.publish(&plan).unwrap();
+    use calamine::Reader;
+    let mut workbook = calamine::open_workbook_auto(result.path).unwrap();
+    let sheet = workbook.worksheet_range_at(0).unwrap().unwrap();
+    assert_eq!(sheet.get_value((1, 0)).unwrap().to_string(), "Лена");
+    assert_eq!(sheet.get_value((1, 1)).unwrap().to_string(), "0007");
+    assert_eq!(sheet.get_value((1, 2)).unwrap().to_string(), "=1+1");
+    assert!(workbook
+        .worksheet_formula(&workbook.sheet_names()[0])
+        .unwrap()
+        .is_empty());
+    assert_eq!(fs::read_to_string(source).unwrap(), input);
+}
+
+#[test]
+#[ignore = "requires bundled LibreOffice"]
+fn exports_selected_sheet_from_xls_xlsx_and_ods() {
+    let resources = PathBuf::from(std::env::var("FILEFORGE_TABLE_TEST_RESOURCES").unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let root = filesystem::directory(dir.path()).unwrap();
+    let storage = Storage::open(&root.join("test.sqlite3"))
+        .unwrap()
+        .with_resources(resources);
+    let source = root.join("Книга с пробелами.xlsx");
+    let mut workbook = rust_xlsxwriter::Workbook::new();
+    workbook
+        .add_worksheet()
+        .set_name("Первый")
+        .unwrap()
+        .write_string(0, 0, "не выбран")
+        .unwrap();
+    workbook
+        .add_worksheet()
+        .set_name("Второй")
+        .unwrap()
+        .write_string(0, 0, "Имя")
+        .unwrap()
+        .write_string(1, 0, "Лена")
+        .unwrap();
+    workbook.save(&source).unwrap();
+
+    let exe = crate::documents::Engine::Libreoffice
+        .locate(&storage)
+        .unwrap()
+        .0;
+    for filter in ["xls:MS Excel 97", "ods:calc8"] {
+        let profile = tempfile::tempdir_in(&root).unwrap();
+        let mut args = crate::documents::office::headless_args(profile.path()).unwrap();
+        args.extend([
+            "--convert-to".into(),
+            filter.into(),
+            "--outdir".into(),
+            root.clone().into_os_string(),
+            source.clone().into_os_string(),
+        ]);
+        let (exit, log) = crate::process::run(
+            &exe,
+            &args,
+            &crate::documents::Engine::Libreoffice.limits(),
+            &|| false,
+        )
+        .unwrap();
+        assert_eq!(exit, 0, "{log}");
+    }
+
+    for extension in ["xls", "xlsx", "ods"] {
+        let input = source.with_extension(extension);
+        let before = fs::read(&input).unwrap();
+        let selection = Selection::default();
+        let id = selection.register(std::slice::from_ref(&input)).files[0].id;
+        let mut request = request(id, &format!("data.{extension}-to-csv"), Some("semicolon"));
+        request.sheet = Some(2);
+        let plan = plan(&selection, &storage, request).unwrap();
+        let result = prepare_with_storage(&plan, &storage, &|| false)
+            .unwrap()
+            .publish(&plan)
+            .unwrap();
+        let text = fs::read_to_string(result.path).unwrap();
+        assert!(
+            text.contains("Имя") && text.contains("Лена") && !text.contains("не выбран"),
+            "{text}"
+        );
+        assert_eq!(fs::read(&input).unwrap(), before);
+    }
+}
 use crate::{domain::Status, queue::Queue};
 use serde_json::json;
 use std::sync::Arc;

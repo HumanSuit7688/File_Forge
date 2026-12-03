@@ -178,7 +178,7 @@ fn shape_error(row: usize) -> Problem {
     Problem::new("data_csv_shape", &message)
 }
 
-fn check_safe(cell: &str, row: usize) -> Result<(), Problem> {
+pub(super) fn check_safe(cell: &str, row: usize) -> Result<(), Problem> {
     let text = cell
         .trim_start_matches(|ch: char| ch.is_whitespace() || ch.is_control() || ch == '\u{feff}');
     if text.starts_with(['=', '+', '-', '@', '＝', '＋', '－', '＠'])
@@ -216,7 +216,11 @@ enum Field {
     AfterQuote,
 }
 
-fn check_quoting(text: &str, delimiter: u8, control: &Control<'_>) -> Result<(), Problem> {
+pub(super) fn check_quoting(
+    text: &str,
+    delimiter: u8,
+    control: &Control<'_>,
+) -> Result<(), Problem> {
     let malformed = || {
         Problem::new(
             "invalid_csv_quotes",

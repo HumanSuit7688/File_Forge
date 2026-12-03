@@ -12,7 +12,7 @@ export interface Operation {
   targets: Format[];
 }
 
-export type DataFormat = "csv" | "json" | "yaml";
+export type DataFormat = "csv" | "json" | "yaml" | "xls" | "xlsx" | "ods";
 export type Delimiter = "comma" | "semicolon" | "tab";
 
 export interface DataDirection {
@@ -23,12 +23,23 @@ export interface DataDirection {
   output: DataFormat;
 }
 
-export type RegisteredOperation = Operation | DataDirection;
+export type ArchiveFormat = "zip" | "sevenz" | "tar" | "targz";
+export type ArchiveAction =
+  { kind: "create"; format: ArchiveFormat } | { kind: "extract" };
+export type RegisteredOperation =
+  Operation | DataDirection | { id: string; title: string; engineId: string };
+
+export interface ArchiveRequest {
+  inputs: number[];
+  action: ArchiveAction;
+  useSavedDirectory: boolean;
+}
 
 export interface DataRequest {
   operationId: string;
   input: number;
   delimiter: Delimiter | null;
+  sheet?: number | null;
   useSavedDirectory: boolean;
 }
 
@@ -36,7 +47,14 @@ export interface SelectedFile {
   id: number;
   name: string;
   path: string;
-  category: "image" | "pdf" | "documents" | "media" | "data" | "unsupported";
+  category:
+    | "image"
+    | "pdf"
+    | "documents"
+    | "media"
+    | "data"
+    | "archive"
+    | "unsupported";
 }
 
 export interface SelectionUpdate {
@@ -55,9 +73,15 @@ export type Parallelism = "sequential" | "balanced";
 export type RecipeStep =
   | { kind: "image"; options: ImageOptions }
   | { kind: "pdf"; paper: "a4" | "letter"; marginMm: number }
-  | { kind: "data"; operationId: string; delimiter: Delimiter | null }
+  | {
+      kind: "data";
+      operationId: string;
+      delimiter: Delimiter | null;
+      sheet?: number | null;
+    }
   | { kind: "document"; source: DocumentFormat; target: DocumentFormat }
   | { kind: "pdfaction"; action: PdfAction }
+  | { kind: "archive"; action: ArchiveAction }
   | {
       kind: "media";
       action: MediaAction;

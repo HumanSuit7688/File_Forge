@@ -1,6 +1,6 @@
 use crate::domain::{BatchRequest, Conflict, Conversion, ImageOptions, Output, Problem};
 use crate::{
-    data, documents, engines, filesystem, media, pdf,
+    archives, data, documents, engines, filesystem, media, pdf,
     queue::{Notify, Queue},
     selection::{self, Selection},
     storage::Storage,
@@ -38,6 +38,8 @@ pub enum Step {
     Data {
         operation_id: String,
         delimiter: Option<data::Delimiter>,
+        #[serde(default)]
+        sheet: Option<u16>,
     },
     Document {
         source: documents::Format,
@@ -45,6 +47,9 @@ pub enum Step {
     },
     PdfAction {
         action: pdf::Action,
+    },
+    Archive {
+        action: archives::Action,
     },
     Media {
         action: media::Action,
@@ -62,6 +67,8 @@ enum Kind {
     Media,
     Audio,
     Folder,
+    Archive,
+    AnyFile,
 }
 
 fn document_kind(format: documents::Format) -> Kind {
@@ -85,8 +92,10 @@ impl Step {
             Self::Data {
                 operation_id,
                 delimiter,
+                sheet,
             } => {
                 let d = data::direction(operation_id, *delimiter)?;
+                data::check_sheet(d, *sheet)?;
                 Ok((
                     Kind::Data(d.input),
                     Kind::Data(d.output),
@@ -126,6 +135,12 @@ impl Step {
                     _ => Ok((Kind::Pdf, Kind::Pdf, "pdf")),
                 }
             }
+            Self::Archive { action } => match action {
+                archives::Action::Create { format } => {
+                    Ok((Kind::AnyFile, Kind::Archive, format.extension()))
+                }
+                archives::Action::Extract => Ok((Kind::Archive, Kind::Folder, "")),
+            },
             Self::Media { action, .. } => {
                 let output = if matches!(action, media::Action::Audio { .. }) {
                     Kind::Audio
@@ -167,7 +182,9 @@ fn types(recipe: &Recipe) -> Result<(Kind, &'static str), Problem> {
             Step::PdfAction {
                 action: pdf::Action::Merge
             }
-        ) || (expected != output && !(expected == Kind::Audio && output == Kind::Media))
+        ) || (expected != output
+            && !(expected == Kind::Audio && output == Kind::Media)
+            && !(expected == Kind::AnyFile && output != Kind::Folder))
         {
             return Err(Problem::new(
                 "recipe_format",
@@ -238,6 +255,8 @@ pub fn plan_with_inputs(
             engines::inspect(&source)?;
         }
         Kind::Data(kind) if data::Format::from_path(&source) == Some(kind) && source.is_file() => {}
+        Kind::Archive if archives::supported(&source) => {}
+        Kind::AnyFile => {}
         Kind::Pdf => {
             pdf::pdf_input(&source)?;
         }
@@ -267,18 +286,26 @@ pub fn plan_with_inputs(
         Step::PdfAction { action } => Some(action.clone()),
         _ => None,
     };
-    let extra_sources = match first_pdf {
-        Some(action) => pdf_step_plan(action, &source, extra, &destination)?
+    let extra_sources = if let Step::Archive { action } = &recipe.steps[0] {
+        archive_step_plan(*action, &source, extra, &destination)?
             .inputs
             .into_iter()
             .skip(1)
-            .collect(),
-        None if extra.is_empty() => Vec::new(),
-        None => {
-            return Err(Problem::new(
-                "recipe_inputs",
-                "Для первого шага нужен один исходный файл.",
-            ))
+            .collect()
+    } else {
+        match first_pdf {
+            Some(action) => pdf_step_plan(action, &source, extra, &destination)?
+                .inputs
+                .into_iter()
+                .skip(1)
+                .collect(),
+            None if extra.is_empty() => Vec::new(),
+            None => {
+                return Err(Problem::new(
+                    "recipe_inputs",
+                    "Для первого шага нужен один исходный файл.",
+                ))
+            }
         }
     };
     Ok(Plan {
@@ -309,6 +336,13 @@ impl Plan {
                     direction.engine.locate(storage)?;
                 }
                 Step::PdfAction { action } => tools.require(action)?,
+                Step::Data {
+                    operation_id,
+                    delimiter,
+                    ..
+                } if data::direction(operation_id, *delimiter)?.input.workbook() => {
+                    documents::Engine::Libreoffice.locate(storage)?;
+                }
                 Step::Media { .. } => {
                     media::Engine::locate(storage)?;
                 }
@@ -457,14 +491,16 @@ fn run_step(
         Step::Data {
             operation_id,
             delimiter,
+            sheet,
         } => {
             let plan = data::Plan {
                 source,
                 destination,
                 direction: data::direction(operation_id, *delimiter)?,
                 delimiter: *delimiter,
+                sheet: *sheet,
             };
-            data::prepare(&plan, stop)?.publish(&plan)
+            data::prepare_with_storage(&plan, storage, stop)?.publish(&plan)
         }
         Step::Document {
             source: expected,
@@ -488,6 +524,10 @@ fn run_step(
             let plan = pdf_step_plan(action.clone(), &source, extra, &destination)?;
             pdf::prepare(tools, &plan, stop)?.publish(&plan)
         }
+        Step::Archive { action } => {
+            let plan = archive_step_plan(*action, &source, extra, &destination)?;
+            archives::prepare(&plan, stop)?.publish(&plan)
+        }
         Step::Media {
             action,
             start_ms,
@@ -503,6 +543,18 @@ fn run_step(
             media::prepare(&plan, stop, &mut |_| {})?.publish(&plan)
         }
     }
+}
+
+fn archive_step_plan(
+    action: archives::Action,
+    source: &Path,
+    extra: &[PathBuf],
+    destination: &Path,
+) -> Result<archives::Plan, Problem> {
+    let paths = std::iter::once(source.to_path_buf())
+        .chain(extra.iter().cloned())
+        .collect::<Vec<_>>();
+    archives::plan_paths(&paths, Some(destination), action)
 }
 
 fn pdf_step_plan(
@@ -577,6 +629,11 @@ pub enum ReplayAction {
     Data {
         operation_id: String,
         delimiter: Option<data::Delimiter>,
+        #[serde(default)]
+        sheet: Option<u16>,
+    },
+    Archive {
+        action: archives::Action,
     },
     Chain {
         recipe: Recipe,
@@ -694,6 +751,7 @@ impl Replay {
             ReplayAction::Data {
                 operation_id,
                 delimiter,
+                sheet,
             } => {
                 one()?;
                 let request = data::Request {
@@ -701,11 +759,16 @@ impl Replay {
                     use_saved_directory: false,
                     operation_id,
                     delimiter,
+                    sheet,
                 };
                 let mut plan = data::plan(&selection, &queue.storage, request)?;
                 plan.destination = directory;
                 queue.submit_data(plan, notify)
             }
+            ReplayAction::Archive { action } => queue.submit_archive(
+                archives::plan_paths(&paths, Some(&directory), action)?,
+                notify,
+            ),
             ReplayAction::Chain { recipe } => queue.submit_recipe(
                 tools,
                 plan_with_inputs(&paths[0], &paths[1..], Some(&directory), recipe)?,

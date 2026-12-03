@@ -14,9 +14,19 @@ const inputs = [
   "Запись.wav",
   "Сканы.pdf",
   "Архив.zip",
+  "Прозрачный эскиз.png",
+  "Повреждённый файл.png",
 ];
 try {
-  await Promise.all(inputs.map((name) => writeFile(join(folder, name), "{}")));
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGM4YRTwn4uLiwEADtwCaP4zEegAAAAASUVORK5CYII=",
+    "base64",
+  );
+  await Promise.all(
+    inputs.map((name) =>
+      writeFile(join(folder, name), name === inputs[5] ? png : "{}"),
+    ),
+  );
   await withFileForge(
     executable,
     ["--open-in-fileforge", ...inputs.map((name) => join(folder, name))],
@@ -30,7 +40,47 @@ try {
       await expect(row(inputs[1])).toContainText("Документы");
       await expect(row(inputs[2])).toContainText("Видео и аудио");
       await expect(row(inputs[3])).toContainText("PDF");
-      await expect(row(inputs[4])).toContainText("Нет доступных операций");
+      await expect(row(inputs[4])).toContainText("Архивы");
+      await row(inputs[4])
+        .getByRole("button", { name: `Открыть ${inputs[4]}`, exact: true })
+        .click();
+      await expect(
+        main.getByRole("heading", { name: "Работа с архивами" }),
+      ).toBeVisible();
+      await expect(main.getByLabel("Операция с архивом")).toHaveValue(
+        "extract",
+      );
+      await page.getByRole("button", { name: "Главная", exact: true }).click();
+      await row(inputs[5])
+        .getByRole("button", { name: /Прозрачный эскиз/ })
+        .first()
+        .click();
+      await expect(
+        main.getByRole("complementary", { name: "Свойства файла" }),
+      ).toContainText(inputs[5]);
+      await main.getByRole("button", { name: "Изображения (2)" }).click();
+      await expect(
+        main.getByRole("heading", { name: "Конвертация изображений" }),
+      ).toBeVisible();
+      const preview = main.getByRole("region", { name: "Предпросмотр" });
+      await expect(preview.getByRole("status")).toContainText("К обработке: 1");
+      await expect(preview.getByRole("status")).toContainText("Исключено: 1");
+      await expect(row(inputs[5])).toContainText("Прозрачный эскиз.jpg");
+      const thumbnail = main.getByRole("img", { name: `Эскиз ${inputs[5]}` });
+      await expect(thumbnail).toHaveJSProperty("naturalWidth", 2);
+      await main.getByText("Папка, фон и имена", { exact: true }).click();
+      await main.getByLabel("Фон прозрачности").fill("#2255aa");
+      await expect(row(inputs[5])).toContainText("#2255AA");
+      await expect(thumbnail).toHaveCSS("background-color", "rgb(34, 85, 170)");
+      await row(inputs[6])
+        .getByRole("button", { name: /Повреждённый файл/ })
+        .first()
+        .click();
+      await expect(preview).toContainText("Файл повреждён");
+      await page
+        .getByRole("navigation")
+        .getByRole("button", { name: "Главная" })
+        .click();
       await main.getByRole("button", { name: `Открыть ${inputs[0]}` }).click();
       await expect(
         main.getByRole("heading", { name: "Конвертация данных" }),

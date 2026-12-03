@@ -12,6 +12,17 @@ await withFileForge(executable, [], async ({ page }) => {
   await expect(
     page.getByRole("heading", { name: "Работа с файлами" }),
   ).toBeVisible();
+  const navigation = page.getByRole("navigation");
+  await expect(
+    page.getByRole("button", { name: "Добавить файлы" }),
+  ).toBeEnabled();
+  await page
+    .getByRole("group", { name: "Быстрые действия" })
+    .getByRole("button", { name: "Изображения" })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Конвертация изображений" }),
+  ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Выбрать файлы" }),
   ).toBeEnabled();
@@ -24,8 +35,14 @@ await withFileForge(executable, [], async ({ page }) => {
     "data.json-to-csv",
     "data.json-to-yaml",
     "data.yaml-to-json",
+    "data.xls-to-csv",
+    "data.xlsx-to-csv",
+    "data.ods-to-csv",
+    "data.csv-to-xlsx",
+    "archive.create",
+    "archive.extract",
   ]);
-  await page.getByRole("button", { name: "PDF", exact: true }).click();
+  await navigation.getByRole("button", { name: "PDF", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Работа с PDF" }),
   ).toBeVisible();
@@ -63,7 +80,9 @@ await withFileForge(executable, [], async ({ page }) => {
     }
     expect(media.capabilities.audio).toContain("mp3");
   }
-  await page.getByRole("button", { name: "Документы", exact: true }).click();
+  await navigation
+    .getByRole("button", { name: "Документы", exact: true })
+    .click();
   await expect(
     page.getByRole("heading", { name: "Конвертация документов" }),
   ).toBeVisible();
@@ -72,7 +91,7 @@ await withFileForge(executable, [], async ({ page }) => {
     page.getByRole("heading", { name: "LibreOffice" }),
   ).toBeVisible();
   await expect(page.getByRole("heading", { name: "Pandoc" })).toBeVisible();
-  await page
+  await navigation
     .getByRole("button", { name: "Видео и аудио", exact: true })
     .click();
   await expect(
