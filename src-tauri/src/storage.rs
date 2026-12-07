@@ -23,6 +23,8 @@ pub struct Settings {
     pub theme: Option<String>,
     pub directory: Option<PathBuf>,
     pub parallelism: Parallelism,
+    #[serde(rename = "tourDismissed")]
+    pub tour_dismissed: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -160,12 +162,20 @@ impl Storage {
     }
 
     pub fn history(&self) -> Result<Vec<Job>, Problem> {
+        self.finished_jobs(200)
+    }
+
+    pub fn recent_history(&self) -> Result<Vec<Job>, Problem> {
+        self.finished_jobs(4)
+    }
+
+    fn finished_jobs(&self, limit: i64) -> Result<Vec<Job>, Problem> {
         let connection = self.connection.lock().unwrap();
         let mut statement = connection
-            .prepare("SELECT payload FROM jobs WHERE active = 0 ORDER BY id DESC LIMIT 200")
+            .prepare("SELECT payload FROM jobs WHERE active = 0 ORDER BY id DESC LIMIT ?1")
             .map_err(failure)?;
         let rows = statement
-            .query_map([], |row| row.get::<_, String>(0))
+            .query_map([limit], |row| row.get::<_, String>(0))
             .map_err(failure)?;
         rows.map(|row| serde_json::from_str(&row.map_err(failure)?).map_err(failure))
             .collect()
@@ -286,6 +296,7 @@ impl Storage {
             match key.as_str() {
                 "theme" => settings.theme = value,
                 "directory" => settings.directory = value.map(PathBuf::from),
+                "tour_dismissed" => settings.tour_dismissed = value.as_deref() == Some("1"),
                 "parallelism" if value.as_deref() == Some("sequential") => {
                     settings.parallelism = Parallelism::Sequential
                 }

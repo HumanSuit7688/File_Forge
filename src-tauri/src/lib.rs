@@ -96,6 +96,7 @@ pub fn run() {
             commands::settings,
             commands::set_theme,
             commands::history,
+            commands::recent_history,
             commands::clear_history,
             commands::pick_pdfs,
             commands::pdf_availability,
@@ -128,6 +129,7 @@ pub fn run() {
             commands::remove_preset,
             commands::repeat_job,
             commands::set_parallelism,
+            commands::dismiss_tour,
             commands::licenses,
             commands::license_text
         ])

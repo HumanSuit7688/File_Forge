@@ -429,6 +429,12 @@ pub async fn settings(state: State<'_, AppState>) -> Result<Settings, Problem> {
 }
 
 #[tauri::command]
+pub async fn dismiss_tour(state: State<'_, AppState>) -> Result<(), Problem> {
+    let storage = state.queue.clone()?.storage;
+    blocking(move || storage.set("tour_dismissed", Some("1"))).await
+}
+
+#[tauri::command]
 pub async fn set_theme(theme: String, state: State<'_, AppState>) -> Result<(), Problem> {
     if !matches!(theme.as_str(), "system" | "light" | "dark") {
         return Err(Problem::new("invalid_theme", "Тема оформления недоступна."));
@@ -441,6 +447,12 @@ pub async fn set_theme(theme: String, state: State<'_, AppState>) -> Result<(), 
 pub async fn history(state: State<'_, AppState>) -> Result<Vec<Job>, Problem> {
     let storage = state.queue.clone()?.storage;
     blocking(move || storage.history()).await
+}
+
+#[tauri::command]
+pub async fn recent_history(state: State<'_, AppState>) -> Result<Vec<Job>, Problem> {
+    let storage = state.queue.clone()?.storage;
+    blocking(move || storage.recent_history()).await
 }
 
 #[tauri::command]

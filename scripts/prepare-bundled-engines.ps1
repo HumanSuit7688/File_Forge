@@ -28,6 +28,12 @@ function Get-VerifiedArchive($Name, $Hash, [string[]]$Urls) {
 }
 
 function Remove-OfficeEditingResources([string]$Office) {
+    # Headless conversion does not use the editor's toolbar icon themes.
+    # Keep the default Windows theme and its dark and SVG variants.
+    Get-ChildItem -LiteralPath (Join-Path $Office 'share/config') -File -Filter 'images_*.zip' |
+        Where-Object Name -NotMatch '^images_colibre(?:_dark)?(?:_svg)?\.zip$' |
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName }
+
     $resources = Join-Path $Office 'program/resource'
     $catalogs = Get-ChildItem -LiteralPath $resources -Directory |
         Where-Object Name -NotMatch '^(en|ru)([_-]|$)' |

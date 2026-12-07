@@ -9,15 +9,18 @@
   ReadRegStr $0 SHCTX "${UNINSTKEY}" "DisplayVersion"
   ReadRegStr $1 SHCTX "${MANUPRODUCTKEY}" ""
   ReadRegStr $2 SHCTX "${UNINSTKEY}" "UninstallString"
-  ${If} $0 == "1.0.0-rc.2"
-  ${AndIf} $1 == "$INSTDIR"
+  ${If} $1 == "$INSTDIR"
   ${AndIf} $2 == '$\"$INSTDIR\uninstall.exe$\"'
-    ClearErrors
-    ExecWait '"$INSTDIR\uninstall.exe" /S /UPDATE _?=$INSTDIR' $0
-    ${If} ${Errors}
-    ${OrIf} $0 != 0
-      SetErrorLevel 1
-      Abort "Не удалось удалить старые компоненты FileForge."
+    ${If} $0 == "1.0.0-rc.2"
+    ${OrIf} $0 == "1.0.0-rc.3"
+    ${OrIf} $0 == "1.0.0-rc.4"
+      ClearErrors
+      ExecWait '"$INSTDIR\uninstall.exe" /S /UPDATE _?=$INSTDIR' $0
+      ${If} ${Errors}
+      ${OrIf} $0 != 0
+        SetErrorLevel 1
+        Abort "Не удалось удалить старые компоненты FileForge."
+      ${EndIf}
     ${EndIf}
   ${EndIf}
 !macroend

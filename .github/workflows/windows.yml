@@ -63,6 +63,8 @@ jobs:
           if (!(Test-Path -LiteralPath $policy)) { New-Item -Path $policy -Force | Out-Null }
           New-ItemProperty -Path $policy -Name $app -Value "--remote-debugging-port=$env:FILEFORGE_SMOKE_PORT" -PropertyType String | Out-Null
           try {
+            node tests/native/tour.mjs
+            if ($LASTEXITCODE -ne 0) { throw 'Tutorial test failed' }
             node tests/native/smoke.mjs debug
             if ($LASTEXITCODE -ne 0) { throw 'Debug smoke test failed' }
             node tests/native/intake.mjs

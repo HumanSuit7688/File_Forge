@@ -20,6 +20,7 @@ export function useWorkspace() {
     theme: null,
     directory: null,
     parallelism: "balanced",
+    tourDismissed: false,
   });
   const [phase, setPhase] = useState<"loading" | "ready" | "error">("loading");
   const [error, setError] = useState("");

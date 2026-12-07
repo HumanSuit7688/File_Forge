@@ -4,7 +4,7 @@ import { basename, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { crc32, deflateSync } from "node:zlib";
 import { expect } from "@playwright/test";
-import { withFileForge } from "./session.mjs";
+import { skipTour, withFileForge } from "./session.mjs";
 
 const run = promisify(execFile);
 const [phase, target, directory] = process.argv.slice(2);
@@ -294,6 +294,7 @@ if (phase === "baseline") {
   );
 } else {
   await withFileForge(executable, [], async ({ page, pid }) => {
+    await skipTour(page);
     const baseline = await invoke(page, "history");
     expect(baseline).toHaveLength(1);
     expect(baseline[0].name).toBe(basename(source));

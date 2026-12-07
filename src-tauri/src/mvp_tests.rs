@@ -196,7 +196,18 @@ async fn converts_twenty_cyrillic_paths_and_isolates_corruption() {
         .starts_with(".fileforge-")));
     drop(queue);
     let recovered = Storage::open(&db_path).unwrap();
-    assert_eq!(recovered.history().unwrap().len(), 20);
+    let history = recovered.history().unwrap();
+    assert_eq!(history.len(), 20);
+    let recent_ids: Vec<_> = recovered
+        .recent_history()
+        .unwrap()
+        .into_iter()
+        .map(|job| job.id)
+        .collect();
+    assert_eq!(
+        recent_ids,
+        history.iter().take(4).map(|job| job.id).collect::<Vec<_>>()
+    );
     assert_eq!(recovered.settings().unwrap().theme.as_deref(), Some("dark"));
     recovered.clear_history().unwrap();
     assert!(recovered.history().unwrap().is_empty());

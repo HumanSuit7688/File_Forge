@@ -66,6 +66,7 @@ export interface Settings {
   theme: Theme | null;
   directory: string | null;
   parallelism: Parallelism;
+  tourDismissed: boolean;
 }
 
 export type Parallelism = "sequential" | "balanced";

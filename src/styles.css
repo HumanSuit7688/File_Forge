@@ -118,6 +118,10 @@ summary:focus-visible {
 .rail button:hover {
   background: var(--soft);
 }
+.rail button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
 .rail button[aria-current] {
   background: var(--selected);
   color: var(--accent);

@@ -77,11 +77,11 @@ export function HomeWorkspace({
 
   useEffect(() => {
     let active = true;
-    void ipc.history().then(
+    void ipc.recentHistory().then(
       (jobs) => {
         if (active) {
           setHistoryError("");
-          setRecent(jobs.slice(0, 4));
+          setRecent(jobs);
         }
       },
       (error) => {
@@ -109,7 +109,7 @@ export function HomeWorkspace({
   return (
     <div className="perron-grid">
       <div className="home-content">
-        <div className="home-dropzone">
+        <div className="home-dropzone" data-tour-target="dropzone">
           <Upload size={42} strokeWidth={1.7} aria-hidden="true" />
           <h2>Перетащите файлы сюда</h2>
           <Button disabled={picking} onClick={() => void pick()}>
@@ -123,6 +123,7 @@ export function HomeWorkspace({
         )}
         <div
           className="home-shortcuts"
+          data-tour-target="shortcuts"
           aria-label="Быстрые действия"
           role="group"
         >

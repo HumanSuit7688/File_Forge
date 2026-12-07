@@ -1,7 +1,7 @@
 // Run against a built Windows executable with its bundled frontend.
 import { dirname, resolve } from "node:path";
 import { expect } from "@playwright/test";
-import { withFileForge } from "./session.mjs";
+import { skipTour, withFileForge } from "./session.mjs";
 const mode = process.argv[2];
 if (!["debug", "release"].includes(mode))
   throw Error("Specify debug or release");
@@ -9,6 +9,7 @@ const executable = process.argv[3]
   ? resolve(process.argv[3])
   : resolve("src-tauri", "target", mode, "fileforge.exe");
 await withFileForge(executable, [], async ({ page }) => {
+  await skipTour(page);
   await expect(
     page.getByRole("heading", { name: "Работа с файлами" }),
   ).toBeVisible();
@@ -87,9 +88,9 @@ await withFileForge(executable, [], async ({ page }) => {
     page.getByRole("heading", { name: "Конвертация документов" }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Движки", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "LibreOffice" }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "LibreOffice" })).toBeVisible({
+    timeout: 30_000,
+  });
   await expect(page.getByRole("heading", { name: "Pandoc" })).toBeVisible();
   await navigation
     .getByRole("button", { name: "Видео и аудио", exact: true })

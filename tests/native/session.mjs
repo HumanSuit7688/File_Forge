@@ -6,6 +6,18 @@ import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect } from "@playwright/test";
 
+export async function skipTour(page) {
+  await expect(
+    page.getByRole("button", {
+      name: "Обучение",
+      exact: true,
+      includeHidden: true,
+    }),
+  ).toBeEnabled();
+  const skip = page.getByRole("button", { name: "Пропустить", exact: true });
+  if (await skip.isVisible()) await skip.click();
+}
+
 export async function withFileForge(executable, args, verify) {
   const requestedPort = Number(process.env.FILEFORGE_SMOKE_PORT ?? 0);
   if (

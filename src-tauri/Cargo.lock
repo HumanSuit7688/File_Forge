@@ -1284,7 +1284,7 @@ dependencies = [
 
 [[package]]
 name = "fileforge"
-version = "1.0.0-rc.4"
+version = "1.0.0-rc.6"
 dependencies = [
  "base64 0.22.1",
  "calamine",

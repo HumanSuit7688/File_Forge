@@ -54,8 +54,10 @@ export const ipc = {
   cancel: (id: number) => invoke<void>("cancel_job", { id }),
   reveal: (id: number) => invoke<void>("show_result", { id }),
   settings: () => invoke<Settings>("settings"),
+  dismissTour: () => invoke<void>("dismiss_tour"),
   setTheme: (theme: Theme) => invoke<void>("set_theme", { theme }),
   history: () => invoke<Job[]>("history"),
+  recentHistory: () => invoke<Job[]>("recent_history"),
   clearHistory: () => invoke<void>("clear_history"),
   listen: (receive: (snapshot: Snapshot) => void) =>
     listen<Snapshot>("queue-changed", (event) => receive(event.payload)),
